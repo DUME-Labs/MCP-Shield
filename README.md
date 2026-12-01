@@ -320,6 +320,7 @@ _Department of Computer Science & Engineering (AI & ML), Keshav Memorial Institu
 | | GitHub | Contributions |
 |:--|:--|:--|
 | Rishikesh Varma | [@rishikeshvarma](https://github.com/rishikeshvarma) | Stage 1 core, training pipeline, dataset (`rishikesh-001`) |
+| DUM-E (agent, supervised by Rishikesh) | [@DUME-AI](https://github.com/DUME-AI) | Dataset checker field-path warning (#1, #3), generated `rishikesh-001` |
 | Vineel Yerubandi | [@Vineel12](https://github.com/Vineel12) | Dataset (`vineel-001`, `vineel-002`: hard negatives, Telugu / Hindi, command injection), interim-classifier error analysis, docs |
 | Shivatarak Reddy | | |
 | ES Heron | | |
