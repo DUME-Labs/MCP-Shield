@@ -119,6 +119,10 @@ CI_MATRIX = """    strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.10", "3.13"]
+        exclude:
+          # GitHub's hosted macOS (arm64) runners are often out of capacity; one Python there is enough
+          - os: macos-latest
+            python: "3.10"
     runs-on: ${{ matrix.os }}
 """
 
