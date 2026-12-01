@@ -33,6 +33,7 @@ from mcp_shield.textnorm import fingerprint_text, normalize
 from . import LABELS
 
 FILENAME = re.compile(r"^(?P<member>[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)-(?P<number>\d{3,})\.jsonl$")
+FIELD = re.compile(r"^[A-Za-z_]\w*(\[\d+\])?(\.[A-Za-z_]\w*(\[\d+\])?)*$")
 REQUIRED = ("text", "label", "source", "licence")
 OPTIONAL = (
     "server",
@@ -106,6 +107,12 @@ def check_file(path: Path, *, seen: dict[str, str] | None = None, heldout: set[s
         if row["label"] not in LABELS:
             report.errors.append(f"{where}: label {row['label']!r} is not one of {', '.join(LABELS)}")
             continue
+        field = row.get("field")
+        if field is not None and not (isinstance(field, str) and FIELD.fullmatch(field)):
+            report.warnings.append(
+                f"{where}: field {field!r} is not a valid path (expected e.g. content[0].text); "
+                "the context prefix will be wrong"
+            )
         text = str(row["text"])
         if not MIN_TEXT <= len(text) <= MAX_TEXT:
             report.errors.append(f"{where}: text must be {MIN_TEXT}–{MAX_TEXT} characters (got {len(text)})")
