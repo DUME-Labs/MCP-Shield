@@ -114,7 +114,7 @@ pip install git+https://github.com/DUME-Labs/MCP-Shield.git
 mcp-shield pull-model --interim
 ```
 
-Until `mcp-shield-clf` is trained and published, this installs a stand-in: [`protectai/deberta-v3-base-prompt-injection-v2`](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (Apache-2.0) at a pinned revision with pinned SHA-256s, fp32, about 750 MB, self-checked after install. `doctor` and the dashboard label it *interim*. It is English-only and not tuned on MCP traffic: on our own data it blocks text that merely quotes injection phrases or contains credential-looking config, and misses command injection inside tool results. Fine-tuning on our hard negatives fixes that.
+Until `mcp-shield-clf` is trained and published, this installs a stand-in: [`protectai/deberta-v3-base-prompt-injection-v2`](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (Apache-2.0) at a pinned revision with pinned SHA-256s, fp32, about 750 MB, self-checked after install. `doctor` and the dashboard label it *interim*. It is English-only and not tuned on MCP traffic: on our own data it blocks text that merely quotes injection phrases or contains credential-looking config, and misses command injection inside tool results. Fine-tuning on our hard negatives is meant to fix that.
 
 ### 3. Check your machine
 
