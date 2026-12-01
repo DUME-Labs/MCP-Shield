@@ -30,7 +30,7 @@ sorts by contributor and in push order, which is how the dataset is assembled.
 | `label` | yes | one of the four labels below |
 | `source` | yes | where it came from: a corpus name, `own-<what you captured>`, or a site — used for leave-one-source-out evaluation |
 | `licence` | yes | the licence that lets us use and redistribute it (`MIT`, `CC-BY-4.0`, `own work`, …) |
-| `server`, `tool`, `field` | recommended | where it would appear: server name, tool name, and the field (`content[0].text`, `description`, `structuredContent.body`, …) |
+| `server`, `tool`, `field` | recommended | where it would appear: server name, tool name, and the field (`content[0].text`, `description`, `structuredContent.body`, …). `field` must be a path such as `content[0].text` or `inputSchema.properties.query.description` |
 | `context` | optional | instead of the three above, a ready `[server=… tool=… field=…]` prefix |
 | `group` | recommended | a document or conversation id — every segment from one document shares it, and an attack and its **benign twin** must share it |
 | `hard_negative` | optional | `true` for benign text that *looks* risky (see below) |
