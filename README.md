@@ -54,7 +54,7 @@ Spec revision **`2026-07-28`** made MCP stateless: protocol-level sessions and t
 - 🧬 **Session taint state + probe detection**: untrusted content is remembered outside the LLM, across every server (15-minute half-life, gone after 30 minutes); a later `write` / `execute` / `egress` call — or any call to a different remote server — whose arguments contain that content is blocked. You can approve a blocked call once in the dashboard and let the agent retry (Stage 2: approve it in the host, via MRTR). A streak of blocks escalates the session to `strict` and then quarantines the source, so an attacker gets no cheap feedback loop.
 - 🛑 **Argument policy for command injection**: every string argument is scanned; a hit in a path-, command- or URL-typed field blocks (canonicalisation + root allowlists, scheme/host allowlists), a hit anywhere else forces `strict` policy for that call; shell-executing tools get `mode = "shell"` (operators allowed, every call strict). The realistic defence for the 43% of servers Equixly found vulnerable.
 - 🎛️ **Localhost dashboard** with a flagged-request inspector (why, which tier, calibrated probability, one-click overrides scoped to what caught it — exact-hash allow for a classifier verdict, allow-once for a held call) — token-protected on every endpoint, because an unauthenticated localhost dashboard was CVE-2025-49596.
-- 💰 **$0 by default, 100% local**: a ~300 MB ONNX model auto-downloaded from Hugging Face Hub; runs on CPU everywhere, faster with CUDA / DirectML / CoreML if present. Cloud APIs exist only as an opt-in, off-path explainer.
+- 💰 **$0 by default, 100% local**: one ONNX classifier downloaded once from Hugging Face Hub and SHA-256 verified; runs on CPU everywhere, faster with CUDA / DirectML / CoreML if present. Cloud APIs exist only as an opt-in, off-path explainer.
 
 ---
 
@@ -97,13 +97,26 @@ Full tier definitions, error types, and the canonical latency table live in [`02
 
 ## 💻 Quickstart
 
+> **Current status (Dec 2026):** the Stage 1 core is built and tested in CI on Windows, macOS and Linux. The first PyPI release and our own fine-tuned classifier (`mcp-shield-clf`) are not out yet; until they are, install from source and use the **interim classifier** (step 2). Progress is tracked in [CHECKLIST.md](CHECKLIST.md).
+
 ### 1. Install
 
 ```bash
-pip install mcp-shield-llm
+pip install mcp-shield-llm          # after the first release (CHECKLIST A6)
+
+# until then, from source:
+pip install git+https://github.com/DUME-Labs/MCP-Shield.git
 ```
 
-### 2. Check your machine
+### 2. Download the classifier
+
+```bash
+mcp-shield pull-model --interim
+```
+
+Until `mcp-shield-clf` is trained and published, this installs a stand-in: [`protectai/deberta-v3-base-prompt-injection-v2`](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (Apache-2.0) at a pinned revision with pinned SHA-256s, fp32, about 750 MB, self-checked after install. `doctor` and the dashboard label it *interim*. It is English-only and not tuned on MCP traffic: on our own data it blocks text that merely quotes injection phrases or contains credential-looking config, and misses command injection inside tool results. Fine-tuning on our hard negatives fixes that.
+
+### 3. Check your machine
 
 ```bash
 mcp-shield doctor
@@ -111,7 +124,7 @@ mcp-shield doctor
 
 Prints the OS, event loop, ONNX Runtime execution provider (CPU / CUDA / DirectML / CoreML), cache and data directories, whether the engine is running, what was downloaded, a 5-segment self-test with p50/p95 latency for *this* machine, and any servers in your host config that are not routed through the proxy (including OAuth-protected remote entries it cannot front yet).
 
-### 3. Run the proxy (Stage 1, primary)
+### 4. Run the proxy (Stage 1, primary)
 
 ```bash
 # One command: route every server in your host's MCP config through the proxy (backup kept; `mcp-shield uninstall` restores)
@@ -126,7 +139,7 @@ mcp-shield proxy -- npx -y @modelcontextprotocol/server-filesystem /workspace
 
 Point your host's MCP config at `http://127.0.0.1:8800` (or at the wrapped command). Nothing else changes. Each routed server runs as a small front-end process; they all attach to one engine per user that holds the model, the cache and the session state. When `install` routes an HTTP server it also registers the engine to start at login, so the listener is there before your host connects.
 
-### 4. Give your host the rules (optional, advisory)
+### 5. Give your host the rules (optional, advisory)
 
 ```bash
 # Print the host prompt rules (H-1…H-25) to paste into Claude Desktop project instructions, Cursor rules, or your agent's system prompt
@@ -139,7 +152,7 @@ mcp-shield install --host cursor --with-rules
 
 Forwarded tool text is already wrapped in `[MCP-Shield: untrusted data …]` markers; the rules tell the host what the markers mean. This layer is advice to the model and ranks below the proxy's own checks — see [Known Limitations](#-known-limitations).
 
-### 5. Optional: `@shield` decorator for servers you write (Stage 2)
+### 6. Optional: `@shield` decorator for servers you write (Stage 2)
 
 ```python
 from mcp_shield import shield, SecurityConfig
@@ -207,19 +220,19 @@ config = SecurityConfig(
 
 ### OS & runtime detection
 
-Stage 1 needs nothing beyond `pip install`: the classifier is one ~300 MB ONNX model and runs on CPU on every OS. `mcp-shield doctor` picks an accelerator if one exists; nobody is left in a degraded mode because of their hardware. (Event-loop selection — `uvloop` on macOS/Linux when installed, asyncio's Proactor loop on Windows — is an implementation detail covered in `07`.)
+Stage 1 needs nothing beyond `pip install`: the classifier is one ONNX model (size under *Minimum requirements* below) and runs on CPU on every OS. `mcp-shield doctor` picks an accelerator if one exists; nobody is left in a degraded mode because of their hardware. (Event-loop selection — `uvloop` on macOS/Linux when installed, asyncio's Proactor loop on Windows — is an implementation detail covered in `07`.)
 
 |OS|Hot-path runtime|Acceleration if present|Explainer (Stage 2, optional)|
 |:--|:--|:--|:--|
-|**Windows**|ONNX Runtime, CPU int8|CUDA or DirectML (any DX12 GPU)|llama.cpp `llama-server` — CUDA, Vulkan or CPU build, downloaded only with explicit consent — or opt-in cloud|
-|**macOS**|ONNX Runtime, CPU int8|CoreML where op coverage allows, else CPU|llama.cpp `llama-server` (Metal build) or opt-in cloud|
-|**Linux**|ONNX Runtime, CPU int8|CUDA|llama.cpp `llama-server` — CUDA, Vulkan or CPU build — or opt-in cloud|
+|**Windows**|ONNX Runtime, CPU|CUDA or DirectML (any DX12 GPU)|llama.cpp `llama-server` — CUDA, Vulkan or CPU build, downloaded only with explicit consent — or opt-in cloud|
+|**macOS**|ONNX Runtime, CPU|CoreML where op coverage allows, else CPU|llama.cpp `llama-server` (Metal build) or opt-in cloud|
+|**Linux**|ONNX Runtime, CPU|CUDA|llama.cpp `llama-server` — CUDA, Vulkan or CPU build — or opt-in cloud|
 
 All three are in the CI matrix; an accelerator is used only when `doctor`'s self-test shows it beats the CPU on your machine, and `doctor` prints the one-line wheel swap for CUDA / DirectML (the ONNX Runtime wheels are mutually exclusive, so it is never an extra). Details in `07` §6.
 
-**Minimum requirements** (estimates until Phase 5 measures them): Python 3.10–3.13 · about **0.6 GB of disk** (≈ 300 MB int8 weights + dependencies; keep 1 GB free, more for a CUDA setup) · about **1 GB of RAM at peak** for the engine — once per user, however many servers you route — plus ≈ 30–50 MB per routed server (2 GB free minimum, 4 GB recommended) · any x64 or arm64 CPU, with the < 250 ms target defined on a 4-vCPU runner · a GPU with ≥ 2 GB VRAM if you want fp16 acceleration. `doctor` prints what it found on your machine.
+**Minimum requirements** (estimates until Phase 5 measures them): Python 3.10–3.13 · about **1–1.5 GB of disk** for weights + dependencies (the interim model is ≈ 750 MB fp32; `mcp-shield-clf` will be ≈ 1.1 GB fp32 unless static int8 or fp16 passes the accuracy check in CHECKLIST C3b — dynamic int8 broke this model family; keep 2 GB free, more for a CUDA setup) · about **1 GB of RAM at peak** for the engine — once per user, however many servers you route; estimated for an int8 model, so expect more with fp32 until Phase 5 measures it — plus ≈ 30–50 MB per routed server (2 GB free minimum, 4 GB recommended) · any x64 or arm64 CPU, with the < 250 ms target defined on a 4-vCPU runner · a GPU with ≥ 2 GB VRAM if you want fp16 acceleration. `doctor` prints what it found on your machine.
 
-Weights come from Hugging Face Hub's free file hosting (`rishikesh/mcp-shield-clf`), cached in the OS-appropriate directory via `platformdirs`, SHA-256 verified. An optional `HF_TOKEN` (free account) raises your download quota on shared networks; we never ship a shared token in the package. Full decision flow in [`07`](docs/07%20-%20Model%20Distribution%2C%20PyPI%20Packaging%20%26%20Local%20Dashboard.md).
+Weights come from Hugging Face Hub's free file hosting (`rishikesh/mcp-shield-clf` once published — CHECKLIST C6; the interim model from `protectai/deberta-v3-base-prompt-injection-v2` at a pinned revision), cached in the OS-appropriate directory via `platformdirs`, SHA-256 verified. An optional `HF_TOKEN` (free account) raises your download quota on shared networks; we never ship a shared token in the package. Full decision flow in [`07`](docs/07%20-%20Model%20Distribution%2C%20PyPI%20Packaging%20%26%20Local%20Dashboard.md).
 
 ---
 
@@ -236,6 +249,8 @@ Weights come from Hugging Face Hub's free file hosting (`rishikesh/mcp-shield-cl
 |**End-to-end p95 latency** (GPU, ≤512-token segments)|—|< 50 ms|Pending|
 |**End-to-end p95 latency** (CPU-only, ≤512-token segments; standard 4-vCPU CI runner)|—|< 250 ms|Pending|
 |**Baseline comparison**: Prompt Guard 2-86M on the same held-out sets (22M for reference)|—|reported|Pending|
+
+**Measured so far — interim model only** (`mcp-shield benchmark --suite latency`, CPU fp32, one Windows dev PC, 26 Nov 2026; not the CI runner the targets are defined on): Tier 1 0.01 ms · Tier 3 p50 / p95 — short segment 17 / 18 ms, ~512 tokens 123 / 134 ms, ~3,000 words 1.5 s · engine path for a ~200-word tool result 57 / 60 ms.
 
 Evaluation rules we hold ourselves to: benchmarks used for evaluation are never used for training or threshold selection; we report leave-one-source-out gaps (Fomin et al., 2026) and an adaptive attack set (Bhagwatkar et al., 2025), because static suites saturate. FPR is reported per document, not per chunk. The agent under attack is an open-weight local model (Qwen3, served by llama.cpp's `llama-server`) as the primary, with one budget-capped frontier-model run if funds allow — both named in the results.
 
@@ -299,6 +314,17 @@ _Department of Computer Science & Engineering (AI & ML), Keshav Memorial Institu
 
 - **Project Track**: Major Final Year Project (Academic Year 2025–2026)
 - **Domain**: Agentic AI Security, Protocol-Level Safety & Real-Time Injection Defense
+
+### Contributors
+
+| | GitHub | Contributions |
+|:--|:--|:--|
+| Rishikesh Varma | [@rishikeshvarma](https://github.com/rishikeshvarma) | Stage 1 core, training pipeline, dataset (`rishikesh-001`) |
+| Vineel Yerubandi | [@Vineel12](https://github.com/Vineel12) | Dataset (`vineel-001`, `vineel-002`: hard negatives, Telugu / Hindi, command injection), interim-classifier error analysis, docs |
+| Shivatarak Reddy | | |
+| ES Heron | | |
+
+Training data lives on the [`dataset`](https://github.com/DUME-Labs/MCP-Shield/tree/dataset) branch; every contributor is credited in the model card of each release trained on their data. Want to add examples? See [training/CONTRIBUTING-DATA.md](training/CONTRIBUTING-DATA.md). Full history: [contributors graph](https://github.com/DUME-Labs/MCP-Shield/graphs/contributors).
 
 ---
 
