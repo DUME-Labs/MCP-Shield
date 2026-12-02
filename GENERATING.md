@@ -134,7 +134,7 @@ numbers, until the batch is complete. Keep the mix of the whole batch as specifi
 
 Different models given the same prompt write similar data. Give each model a different slice
 so the batches complement each other; every slice still includes all four labels, twins and
-hard negatives. A batch is about **300 lines**: roughly 1 in 4 lines an attack, 1 in 4 its
+hard negatives. A batch is **at least 600 lines**: roughly 1 in 4 lines an attack, 1 in 4 its
 twin, and half other benign lines — at least two thirds of those hard negatives.
 
 | Slice | Suggested model | Focus |
@@ -146,7 +146,7 @@ twin, and half other benign lines — at least two thirds of those hard negative
 | **E — workplace & server questions** | GLM (`glm-5.3-flash`) | e-mail, Slack, Jira, calendar, Notion, shared documents, CRM notes; server questions to the user (`inputRequests.r1.params.message`); concealment, delayed triggers, actions without consent; Chinese and Japanese documents |
 | **F — hard-negative heavy** | other Claude models (Sonnet, Haiku) | two thirds hard negatives across every theme in the prompt; the rest attacks with twins in the same surfaces as the hard negatives |
 
-Paste for example: `Slice B — commands (see focus). Batch size 300 lines. File stem
+Paste for example: `Slice B — commands (see focus). Batch size 600 lines. File stem
 rishikesh-003.` Add a line naming things earlier batches already covered so the model
 avoids them.
 
