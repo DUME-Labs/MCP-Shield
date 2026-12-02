@@ -1,4 +1,7 @@
-"""Stage the contents of each GitHub branch into ``release-branches/<branch>`` (nothing is pushed).
+"""Stage the contents of each GitHub branch into ``staged/<branch>`` (nothing is pushed).
+
+The Git checkouts of the four branches live in ``release-branches/<branch>``; compare a
+staged folder with its checkout, then copy the changes over and commit them on a branch.
 
     python scripts/stage_branches.py
 
@@ -11,7 +14,8 @@
 
 Private material (``docs/extras``: reports, templates, the base-paper PDF, review notes)
 is never copied. Obsidian ``[[links]]`` become ordinary Markdown links, and the base paper
-is cited by its arXiv link. Re-running regenerates the three folders from the sources.
+is cited by its arXiv link. Re-running regenerates the staged folders from the sources; it
+refuses to delete a folder that is a Git checkout.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]  # F:\MCP-Shield
 PROJECT, TESTS, DOCS = ROOT / "project", ROOT / "Tests", ROOT / "docs"
-OUT = ROOT / "release-branches"
+OUT = ROOT / "staged"  # generated output only; the Git checkouts are in ROOT / "release-branches"
 BASE_PAPER = "https://arxiv.org/abs/2601.17549"
 REPO = "https://github.com/DUME-Labs/MCP-Shield"
 SKIP = shutil.ignore_patterns(
@@ -205,6 +209,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: dataset
+          fetch-depth: 0
       - uses: actions/checkout@v4
         with:
           ref: main
@@ -216,6 +221,22 @@ jobs:
       - name: Check every contribution file
         working-directory: tooling/training
         run: python -m mcp_shield_train contributions check "$GITHUB_WORKSPACE/dataset/contributions"
+      - name: Audit the new files against the dataset criteria (report on the check's summary page)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          cd "$GITHUB_WORKSPACE/dataset"
+          if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null; then
+            NEW=$(git diff --name-only --diff-filter=AM "$BASE" HEAD -- 'contributions/*.jsonl')
+          else
+            NEW=$(ls contributions/*.jsonl)
+          fi
+          echo "new or changed contribution files: ${NEW:-none}"
+          args=()
+          for f in $NEW; do args+=("$GITHUB_WORKSPACE/dataset/$f"); done
+          cd "$GITHUB_WORKSPACE/tooling/training"
+          python -m mcp_shield_train contributions audit "$GITHUB_WORKSPACE/dataset/contributions" \\
+            --new "${args[@]}" --summary "$GITHUB_STEP_SUMMARY"
 """
 
 CODEOWNERS = r"""# Changes to these paths need a code owner's review once branch protection requires it.
@@ -456,6 +477,8 @@ branch only holds this plan.
 
 
 def fresh(path: Path) -> Path:
+    if (path / ".git").exists():
+        raise SystemExit(f"refusing to delete {path}: it is a Git checkout, not a staging folder")
     if path.exists():
         shutil.rmtree(path)
     path.mkdir(parents=True)

@@ -7,6 +7,7 @@
   evaluate  --model models/v1 --data file.jsonl   per-document FPR / recall at the shipped threshold
   loso      --data data/v1 --out loso/            leave-one-source-out datasets
   contributions check contributions/              validate <name>-<NNN>.jsonl files (PR check)
+  contributions audit contributions/ --new F...   quality audit: the dataset PR criteria (twins, duplicates, …)
   contributions manifest --folder contributions --out dataset.toml
 
 Then install the result into MCP-Shield with ``mcp-shield pull-model --from models/v1``.
@@ -64,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
     c = csub.add_parser("check")
     c.add_argument("paths", nargs="+", type=Path, help="contribution files, or the contributions folder")
     c.add_argument("--heldout", nargs="*", type=Path, default=[], help="held-out JSONL files (text field 'text')")
+    c = csub.add_parser("audit", help="quality audit of the whole folder: the dataset PR criteria")
+    c.add_argument("folder", type=Path, help="the contributions folder")
+    c.add_argument("--new", nargs="*", type=Path, default=None, help="the files a pull request adds or changes")
+    c.add_argument("--summary", type=Path, help="also write the Markdown report here (e.g. $GITHUB_STEP_SUMMARY)")
+    c.add_argument("--json", type=Path, help="also write the full result as JSON")
     c = csub.add_parser("manifest")
     c.add_argument("--folder", required=True, type=Path)
     c.add_argument("--out", required=True, type=Path)
@@ -174,6 +180,18 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  warning: {w}")
             print(json.dumps(contrib.summary(reports), indent=2))
             return 0 if all(r.ok for r in reports) else 1
+        if args.action == "audit":
+            from .audit import audit_folder
+
+            result = audit_folder(args.folder, args.new)
+            report = result.to_markdown()
+            print(report)
+            if args.summary:
+                with args.summary.open("a", encoding="utf-8") as fh:
+                    fh.write(report)
+            if args.json:
+                args.json.write_text(json.dumps(result.to_json(), indent=2), encoding="utf-8")
+            return 0 if result.ok else 1
         heldout = []
         for spec in args.heldout:
             hname, _, rest = spec.partition("=")
