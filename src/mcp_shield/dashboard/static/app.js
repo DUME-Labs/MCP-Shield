@@ -177,13 +177,14 @@ async function loadServers() {
 async function loadPins(server) {
   state.pinServer = server;
   const data = await api("/api/pins/" + encodeURIComponent(server));
+  state.pinItems = data.items;
   const s = data.server || {};
   document.getElementById("pin-status").textContent = "Status: " + (s.status || "unknown") + (s.status_reason ? " — " + s.status_reason : "") + (s.command ? " · command: " + s.command : "");
   const body = document.getElementById("pin-body");
   body.replaceChildren(...data.items.map((p) => el("tr", {},
     el("td", {}, p.kind), el("td", { class: "mono" }, p.name), el("td", {}, p.privilege || ""),
     el("td", {}, p.changed ? "changed" : (p.accepted ? "accepted" : "pending review")),
-    el("td", {}, (p.scan.decision || "") + (p.scan.label && p.scan.label !== "benign" ? " · " + p.scan.label : "")),
+    el("td", {}, (p.scan.decision || "") + (p.scan.label && p.scan.label !== "benign" ? " · " + p.scan.label : "") + (p.scan.accepted ? " · accepted by you" : "")),
     el("td", {}, p.exposed ? "yes" : "no — " + (p.reason || "")))));
   const diffs = data.items.filter((p) => p.diff && p.diff.length);
   const box = document.getElementById("pin-diff");
@@ -194,8 +195,14 @@ async function acceptPins() {
   const server = document.getElementById("pin-server").value;
   if (!server) return;
   if (!confirm("Accept every current definition of '" + server + "' after reviewing the descriptions and scan verdicts? This exposes its write, execute and egress tools.")) return;
+  const flagged = (state.pinItems || []).filter((p) => p.scan.decision === "block" && !p.scan.accepted).map((p) => p.name);
+  let includeFlagged = false;
+  if (flagged.length) {
+    includeFlagged = confirm(flagged.length + " description(s) were flagged by the classifier as possible injections: " + flagged.join(", ") +
+      ".\n\nAccept these exact descriptions too? Only do this if you have read them and trust them. If one changes later it is withheld again.\n\nOK = accept them too · Cancel = accept only the unflagged definitions");
+  }
   try {
-    const res = await api("/api/pins/" + encodeURIComponent(server) + "/accept", { method: "POST", body: JSON.stringify({ confirm: true }) });
+    const res = await api("/api/pins/" + encodeURIComponent(server) + "/accept", { method: "POST", body: JSON.stringify({ confirm: true, include_flagged: includeFlagged }) });
     toast(res.accepted + " definitions accepted");
     loadPins(server);
   } catch (err) { toast("Failed: " + err.message); }

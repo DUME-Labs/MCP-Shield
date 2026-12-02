@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -65,11 +66,16 @@ class EngineClient:
         self._lock = asyncio.Lock()
         self.connected = False
         self.hello_info: dict[str, Any] = {}
+        self.on_push: Callable[[dict[str, Any]], None] | None = None
 
     async def connect(self, *, autostart: bool = True, timeout: float = 45.0) -> None:
         try:
             await self._open()
             return
+        except ipc.EngineSecretMismatch as exc:
+            # An engine is running but refuses our secret: another engine cannot take its
+            # endpoint, so starting one would only load the model for nothing. Fail clearly.
+            raise EngineUnavailable(str(exc)) from exc
         except (OSError, ipc.IPCError, asyncio.IncompleteReadError, asyncio.TimeoutError) as exc:
             first_error: Exception = exc
         if not autostart:
@@ -82,6 +88,8 @@ class EngineClient:
             try:
                 await self._open()
                 return
+            except ipc.EngineSecretMismatch as exc:
+                raise EngineUnavailable(str(exc)) from exc
             except (OSError, ipc.IPCError, asyncio.IncompleteReadError, asyncio.TimeoutError) as exc:
                 last = exc
         raise EngineUnavailable(
@@ -106,6 +114,10 @@ class EngineClient:
                 frame = await ipc.read_frame(self._reader)
                 kind = frame.get("t")
                 key: Any = None
+                if kind == "push":  # unprompted, from the engine: e.g. a server's tool list changed
+                    if self.on_push is not None:
+                        self.on_push(frame)
+                    continue
                 if kind == "verdict":
                     key = ("v", frame.get("seq"))
                 elif kind == "cmd_result":

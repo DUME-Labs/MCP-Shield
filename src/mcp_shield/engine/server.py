@@ -34,6 +34,11 @@ from .core import Connection, Inspector, fail_closed
 log = logging.getLogger(__name__)
 
 STATE_FILE = "engine.json"
+LIST_CHANGED = {  # pin kind -> the MCP notification that tells hosts to re-list it
+    "tool": "notifications/tools/list_changed",
+    "prompt": "notifications/prompts/list_changed",
+    "template": "notifications/resources/list_changed",
+}
 TOKEN_FILE = "dashboard.token"  # noqa: S105 - a file name, not a secret
 MAINTENANCE_INTERVAL_S = 60.0
 PURGE_INTERVAL_S = 600.0
@@ -107,11 +112,14 @@ class Engine:
         self._ipc: ipc.Listener | None = None
         self._next_frontend = 0
         self._writers: set[asyncio.StreamWriter] = set()
+        self._senders: dict[int, tuple[str, Any]] = {}  # front-end id -> (server, send)
 
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
         ensure_private_dir(data_dir())
+        if await ipc.endpoint_in_use(self.address):  # before loading the model, not after
+            raise ipc.IPCError(f"an engine (or another process) already owns {self.address}")
         self.secret = ipc.load_secret()
         store = self._store or Store()
         classifier = self._classifier
@@ -120,6 +128,7 @@ class Engine:
 
             classifier = await asyncio.get_running_loop().run_in_executor(None, load_configured_classifier, self.config)
         self.inspector = Inspector(self.config, store, classifier)
+        self.inspector.on_lists_changed = self.lists_changed
         reason = getattr(classifier, "reason", None)
         if reason:
             self.inspector.log.emit("unavailable", "info", reason=f"classifier unavailable — failing closed: {reason}")
@@ -146,6 +155,27 @@ class Engine:
         self._spawn(self._maintenance())
         for msg in self.config.warnings:
             self.inspector.log.emit("warning", "info", reason=f"config: {msg}")
+
+    def lists_changed(self, server: str) -> None:
+        """What ``server`` exposes changed (pins accepted, quarantine released): tell its hosts.
+
+        Hosts cache tool lists, so without this a newly allowed tool stays invisible until the
+        user restarts or toggles the server (found in A4 with Cursor).
+        """
+        assert self.inspector is not None
+        kinds = {kind for kind, _ in self.inspector.store.pins(server)} | {"tool"}
+        frame = {
+            "t": "push",
+            "to_host": [{"jsonrpc": "2.0", "method": LIST_CHANGED[k]} for k in sorted(kinds) if k in LIST_CHANGED],
+        }
+        for name, send in list(self._senders.values()):
+            if name == server:
+                self._spawn(self._push(send, frame))
+
+    @staticmethod
+    async def _push(send: Any, frame: dict[str, Any]) -> None:
+        with contextlib.suppress(Exception):  # a front-end that just went away misses nothing it needs
+            await send(frame)
 
     def _spawn(self, coro: Any) -> asyncio.Task[Any]:
         task = asyncio.create_task(coro)
@@ -244,6 +274,11 @@ class Engine:
         try:
             await ipc.server_handshake(reader, writer, self.secret)
         except (ipc.IPCError, asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, ValueError) as exc:
+            silent_exit = (BrokenPipeError, ConnectionResetError)
+            if (isinstance(exc, asyncio.IncompleteReadError) and not exc.partial) or (
+                isinstance(exc, silent_exit) and not isinstance(exc, ipc.IPCError)
+            ):
+                return  # connected and left without a word: another engine checking that this one runs
             if self.inspector is not None:
                 self.inspector.log.emit("ipc", "block", reason=f"IPC client refused: {exc}")
             return
@@ -281,6 +316,7 @@ class Engine:
                         "since": time.time(),
                         "command": frame.get("command"),
                     }
+                    self._senders[fid] = (conn.server, send)
                     await send({"t": "hello_ok", "engine": __version__, "pid": os.getpid()})
                 elif kind == "msg":
                     if conn is None:
@@ -304,6 +340,7 @@ class Engine:
                 task.cancel()
             if fid is not None:
                 self.frontends.pop(fid, None)
+                self._senders.pop(fid, None)
             self._last_activity = time.time()
 
     async def _inspect(self, conn: Connection, frame: dict[str, Any], send: Any) -> None:
@@ -344,7 +381,8 @@ class Engine:
             return {"server": insp.store.server(str(args["server"])), "items": insp.pins_view(str(args["server"]))}
         if cmd == "accept_pins":
             items = [tuple(i) for i in args.get("items") or []] or None
-            return {"accepted": insp.accept_pins(str(args["server"]), items)}  # type: ignore[arg-type]
+            include_flagged = args.get("include_flagged") is True
+            return {"accepted": insp.accept_pins(str(args["server"]), items, include_flagged=include_flagged)}  # type: ignore[arg-type]
         if cmd == "release_server":
             insp.release_server(str(args["server"]))
             return {"ok": True}
@@ -422,7 +460,14 @@ class Engine:
             ws_max_size=1 << 20,
         )
         server = QuietServer(config)
-        task = asyncio.create_task(server.serve())
+
+        async def serve() -> None:
+            try:
+                await server.serve()
+            except SystemExit as exc:  # uvicorn exits the process when it cannot bind: keep the engine alive
+                raise OSError(f"could not listen on {host}:{port}") from exc
+
+        task = asyncio.create_task(serve())
         for _ in range(200):
             if server.started:
                 return server, task
@@ -468,11 +513,20 @@ class Engine:
         from ..dashboard.app import make_dashboard_app
 
         assert self.inspector is not None
-        port = port or self.config.dashboard_port
-        app = make_dashboard_app(self, dashboard_token(), port)
-        self.dashboard_server = await self._serve_uvicorn(app, "127.0.0.1", port)
-        self.dashboard_url = f"http://127.0.0.1:{port}"
-        self._write_state()
+        # An asked-for port is used as is; the default moves up when another program holds it.
+        candidates = [port] if port else range(self.config.dashboard_port, self.config.dashboard_port + 10)
+        last: OSError | None = None
+        for candidate in candidates:
+            app = make_dashboard_app(self, dashboard_token(), candidate)
+            try:
+                self.dashboard_server = await self._serve_uvicorn(app, "127.0.0.1", candidate)
+            except OSError as exc:
+                last = exc
+                continue
+            self.dashboard_url = f"http://127.0.0.1:{candidate}"
+            self._write_state()
+            return
+        raise last or OSError("no free port for the dashboard")
 
 
 # --------------------------------------------------------------------------- entry point

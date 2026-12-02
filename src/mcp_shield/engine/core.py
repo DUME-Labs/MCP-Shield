@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
@@ -64,6 +65,7 @@ from ..jsonrpc import (
 )
 from ..pinning import (
     LIST_KEYS,
+    SCAN_BLOCK,
     SCAN_ERROR,
     STATUS_ACCEPTED,
     STATUS_PROBE_QUARANTINED,
@@ -237,6 +239,7 @@ class Inspector:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mcp-shield-tier3")
         self._warned: set[tuple[str, str]] = set()
         self.stats: dict[str, int] = {"messages": 0, "blocked": 0, "held": 0}
+        self.on_lists_changed: Callable[[str], None] | None = None  # set by the engine to notify hosts
         self._load_overrides()
 
     def _load_overrides(self) -> None:
@@ -398,8 +401,24 @@ class Inspector:
         to_host = [error_response(msg_id, stub_error(ref))] if respond else []
         return Decision(to_host=to_host, verdict=verdict, ref=ref)
 
-    def _probe(self, session: Session, server: str, scope: str) -> None:
+    def _probe(self, session: Session, server: str, scope: str, *, count_session: bool = True) -> None:
         now = self.clock()
+        cfg = self.config
+        if count_session:
+            self._probe_session(session, server, scope, now)
+        if scope == "server":
+            self.store.add_probe("server", server, now)
+            n = self.store.count_probes("server", server, now - cfg.probe_quarantine_window_s)
+            if n >= cfg.probe_quarantine_blocks and self.server_status(server) != STATUS_PROBE_QUARANTINED:
+                self.store.set_server_status(server, STATUS_PROBE_QUARANTINED, f"{n} blocks in an hour")
+                self.log.emit(
+                    "quarantine",
+                    "flag",
+                    server=server,
+                    reason=f"{n} blocks in an hour: server quarantined until reviewed",
+                )
+
+    def _probe_session(self, session: Session, server: str, scope: str, now: float) -> None:
         cfg = self.config
         self.store.add_probe("session", session.key, now)
         recent = self.store.count_probes("session", session.key, now - cfg.probe_strict_window_s)
@@ -422,17 +441,6 @@ class Inspector:
                 server=server,
                 reason=f"{hourly} blocks in an hour: client session quarantined until reviewed",
             )
-        if scope == "server":
-            self.store.add_probe("server", server, now)
-            n = self.store.count_probes("server", server, now - cfg.probe_quarantine_window_s)
-            if n >= cfg.probe_quarantine_blocks and self.server_status(server) != STATUS_PROBE_QUARANTINED:
-                self.store.set_server_status(server, STATUS_PROBE_QUARANTINED, f"{n} blocks in an hour")
-                self.log.emit(
-                    "quarantine",
-                    "flag",
-                    server=server,
-                    reason=f"{n} blocks in an hour: server quarantined until reviewed",
-                )
 
     def _segment_block(
         self,
@@ -1127,6 +1135,7 @@ class Inspector:
 
         exposed: list[dict[str, Any]] = []
         tampered = False
+        flagged_now = 0
         for i, (item, name, defn, h) in enumerate(parsed):
             row = pins.get((kind, name))
             privilege = privilege_of(defn, name, self.config.tool_policy(conn.server, name)) if kind == "tool" else None
@@ -1196,8 +1205,9 @@ class Inspector:
                     method=method,
                     segment=seg.text if seg else None,
                     reason=f"{kind} '{name}' description flagged ({label}) — withheld",
+                    actions=["accept_pins"],
                 )
-                self._probe(session, conn.server, "server")
+                flagged_now += 1
             elif exp.event == "scan_error" and fresh:
                 self.log.emit(
                     "unavailable",
@@ -1209,6 +1219,8 @@ class Inspector:
                     method=method,
                     reason=f"{kind} '{name}' withheld: classifier unavailable (fail closed)",
                 )
+        if flagged_now:  # a manifest is reviewed once per listing; it never escalates the user's session
+            self._probe(session, conn.server, "server", count_session=False)
         if tampered:
             self.cache.invalidate_server(conn.server)
         if match:
@@ -1232,6 +1244,12 @@ class Inspector:
             return Decision(to_host=[message])
         if method == "initialize" and isinstance(result.get("protocolVersion"), str):
             conn.protocol_version = result["protocolVersion"]
+        if method == "initialize" and isinstance(result.get("capabilities"), dict):
+            # MCP-Shield changes what a server exposes (quarantine, pins), so it tells hosts when
+            # lists change even if the server itself never would.
+            for cap in ("tools", "prompts", "resources"):
+                if isinstance(result["capabilities"].get(cap), dict):
+                    result["capabilities"][cap]["listChanged"] = True
         ex = extract_result(method, result, conn.server, "instructions")
         if ex.segments:
             outcome = await self.scan(ex.segments, conn.server, "instructions", "description")
@@ -1596,10 +1614,26 @@ class Inspector:
         )
         return {"ok": True, "note": note}
 
-    def accept_pins(self, server: str, items: list[tuple[str, str]] | None = None) -> int:
-        n = self.store.accept_pins(server, items)
+    def accept_pins(
+        self, server: str, items: list[tuple[str, str]] | None = None, *, include_flagged: bool = False
+    ) -> int:
+        flagged = [  # flagged and not already accepted at an earlier review
+            name
+            for (kind, name), row in self.store.pins(server).items()
+            if row.scan_decision == SCAN_BLOCK and not row.flag_accepted and (items is None or (kind, name) in items)
+        ]
+        n = self.store.accept_pins(server, items, include_flagged=include_flagged)
         self.cache.invalidate_server(server)
-        self.log.emit("pin", "allow", server=server, reason=f"pins accepted by the user ({n} definitions)")
+        reason = f"pins accepted by the user ({n} definitions)"
+        if flagged:
+            reason += (
+                f"; flagged descriptions accepted after a second confirmation: {', '.join(sorted(flagged))}"
+                if include_flagged
+                else f"; {len(flagged)} flagged descriptions left withheld"
+            )
+        self.log.emit("pin", "allow", server=server, reason=reason)
+        if self.on_lists_changed is not None:
+            self.on_lists_changed(server)
         return n
 
     def reset_session(self, key: str) -> bool:
@@ -1616,6 +1650,8 @@ class Inspector:
             STATUS_ACCEPTED if any(r.accepted_hash for r in self.store.pins(server).values()) else STATUS_QUARANTINED,
         )
         self.log.emit("override", "allow", server=server, reason="probe quarantine released by the user")
+        if self.on_lists_changed is not None:
+            self.on_lists_changed(server)
 
     # ------------------------------------------------------------------ views
 
@@ -1654,7 +1690,12 @@ class Inspector:
                     "changed": row.changed,
                     "exposed": exp.expose,
                     "reason": exp.reason,
-                    "scan": {"decision": row.scan_decision, "label": row.scan_label, "prob": row.scan_prob},
+                    "scan": {
+                        "decision": row.scan_decision,
+                        "label": row.scan_label,
+                        "prob": row.scan_prob,
+                        "accepted": row.flag_accepted,
+                    },
                     "hash": row.current_hash,
                     "diff": diff_definitions(row.accepted_def, row.current_def) if row.changed else [],
                     "description": str(row.current_def.get("description", ""))[:2000],

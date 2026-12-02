@@ -144,6 +144,30 @@ def cmd_proxy(args: argparse.Namespace, config: SecurityConfig, command: list[st
     return run_stdio(name, command, new_event_loop)
 
 
+def _end_engine_process() -> str | None:
+    """Last resort for ``engine --stop`` when the engine does not answer (hung, or it refuses our
+    secret): end the process recorded in engine.json, but only if it really is an MCP-Shield engine."""
+    import psutil
+
+    from .engine.server import STATE_FILE
+    from .paths import data_dir
+
+    try:
+        state = json.loads((data_dir() / STATE_FILE).read_text(encoding="utf-8"))
+        proc = psutil.Process(int(state["pid"]))
+        cmdline = proc.cmdline()
+    except (OSError, ValueError, KeyError, TypeError, psutil.Error):
+        return None
+    if not any("mcp_shield" in part or "mcp-shield" in part for part in cmdline) or "engine" not in cmdline:
+        return None
+    proc.terminate()
+    try:
+        proc.wait(5)
+    except psutil.TimeoutExpired:
+        proc.kill()
+    return f"process {proc.pid} ended"
+
+
 def cmd_engine(args: argparse.Namespace, config: SecurityConfig) -> int:
     from .engine.server import run_engine
 
@@ -156,7 +180,8 @@ def cmd_engine(args: argparse.Namespace, config: SecurityConfig) -> int:
             _engine("shutdown")
             print("engine stopping")
         except Exception as exc:
-            print(f"engine not running ({exc})")
+            stopped = _end_engine_process()
+            print(f"engine stopped ({stopped}; it did not answer: {exc})" if stopped else f"engine not running ({exc})")
         return 0
     try:
         _print(_engine("status"))
@@ -227,13 +252,29 @@ def cmd_pin(args: argparse.Namespace, config: SecurityConfig) -> int:
             return 1
         if not _confirm(f"Accept every current definition of '{args.server}'?", args.yes):
             return 1
+        flagged = [
+            i["name"] for i in view["items"] if i["scan"]["decision"] == "block" and not i["scan"].get("accepted")
+        ]
+        include_flagged = False
+        if flagged:
+            print(f"\n{len(flagged)} description(s) were flagged by the classifier as possible injections:")
+            for name in flagged:
+                print(f"  - {name}")
+            print("Accepting them exposes those tools. Read the descriptions first (`--show`);")
+            print("if one changes later it is withheld again.")
+            include_flagged = args.include_flagged or (
+                not args.yes and _confirm("Accept these exact flagged descriptions too?", False)
+            )
+            if not include_flagged:
+                hint = " (add --include-flagged to accept them)" if args.yes else ""
+                print(f"flagged descriptions stay withheld{hint}")
         try:
-            result = _engine("accept_pins", server=args.server)
+            result = _engine("accept_pins", server=args.server, include_flagged=include_flagged)
         except Exception:
             from .store import Store
 
             store = Store()
-            result = {"accepted": store.accept_pins(args.server)}
+            result = {"accepted": store.accept_pins(args.server, include_flagged=include_flagged)}
             store.close()
         print(f"accepted {result['accepted']} definitions for '{args.server}'")
         return 0
@@ -384,6 +425,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--forget", action="store_true")
     s.add_argument("--json", action="store_true")
     s.add_argument("--yes", action="store_true")
+    s.add_argument(
+        "--include-flagged",
+        action="store_true",
+        help="with --accept: also accept descriptions the classifier flagged (only after reading them)",
+    )
 
     s = sub.add_parser("events", help="print recent events from the local event store")
     s.add_argument("--limit", type=int, default=50)
