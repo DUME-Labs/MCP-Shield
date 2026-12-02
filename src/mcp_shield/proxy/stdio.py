@@ -111,14 +111,25 @@ class StdioFrontend:
     # ------------------------------------------------------------------ engine
 
     async def _connect(self) -> None:
+        self.client.on_push = self._on_push
         await self.client.connect(autostart=self.autostart)
         await self.client.hello(self.name, transport="stdio", host_id=self.host_id, command=shlex.join(self.command))
+
+    def _on_push(self, frame: dict[str, Any]) -> None:
+        """The engine changed what this server exposes (e.g. pins accepted): tell the host.
+
+        Only notifications are forwarded; the engine never sends the host requests or results.
+        """
+        for msg in frame.get("to_host") or []:
+            if isinstance(msg, dict) and str(msg.get("method", "")).startswith("notifications/") and "id" not in msg:
+                self._writer.send(msg)
 
     def _ensure_reconnect(self) -> None:
         if self._reconnecting is None or self._reconnecting.done():
             self._reconnecting = asyncio.create_task(self._reconnect_loop())
 
     async def _reconnect_loop(self) -> None:
+        delay = 2.0
         while not self.client.connected:
             try:
                 self.client = EngineClient(self.client.address)
@@ -127,7 +138,8 @@ class StdioFrontend:
                 return
             except (EngineUnavailable, OSError) as exc:
                 _err(f"engine still unavailable: {exc}")
-                await asyncio.sleep(2.0)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30.0)  # back off: a stuck engine must not be hammered
 
     async def _decide(self, direction: str, message: Any) -> dict[str, Any]:
         if self.client.connected:

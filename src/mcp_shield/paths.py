@@ -7,6 +7,13 @@
 * config  — ``mcp-shield.toml``.
 
 ``MCP_SHIELD_HOME`` redirects all four under one folder (tests, portable installs).
+
+On Windows the default is one such folder, ``%USERPROFILE%\\.mcp-shield``, not AppData:
+Microsoft Store (MSIX) apps such as Claude Desktop — and every process they start, including
+MCP-Shield's front-ends and the engine they launch — see a private, redirected copy of
+AppData, while normally installed hosts (Cursor, VS Code, terminals) see the real one. The
+engine is shared by every host, so its secret, pins, events and model must sit where all of
+them read the same bytes; Windows does not redirect the rest of the user profile.
 """
 
 from __future__ import annotations
@@ -23,7 +30,11 @@ ENV_HOME = "MCP_SHIELD_HOME"
 
 def _override() -> Path | None:
     value = os.environ.get(ENV_HOME)
-    return Path(value).expanduser().resolve() if value else None
+    if value:
+        return Path(value).expanduser().resolve()
+    if sys.platform == "win32":  # outside AppData: see the module docstring
+        return Path.home() / ".mcp-shield"
+    return None
 
 
 def cache_dir() -> Path:
@@ -38,11 +49,7 @@ def data_dir() -> Path:
 
 def runtime_dir() -> Path:
     base = _override()
-    if base:
-        return base / "run"
-    if sys.platform == "win32":
-        return data_dir() / "run"
-    return Path(user_runtime_dir(APP, appauthor=False))
+    return base / "run" if base else Path(user_runtime_dir(APP, appauthor=False))
 
 
 def config_path() -> Path:
@@ -57,8 +64,8 @@ def models_dir() -> Path:
 def ensure_private_dir(path: Path) -> Path:
     """Create ``path`` readable only by the current user (0700 on POSIX).
 
-    On Windows the per-user profile folders (``%LOCALAPPDATA%``) already carry an ACL
-    that admits only the user, SYSTEM and administrators, and new files inherit it.
+    On Windows the user profile (``%USERPROFILE%``) already carries an ACL that admits
+    only the user, SYSTEM and administrators, and new folders and files inherit it.
     """
     path.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":

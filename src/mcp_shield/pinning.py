@@ -72,7 +72,8 @@ def exposure(
     scan_decision = scan_decision if scan_decision is not None else (row.scan_decision if row else None)
     accepted_hash = row.accepted_hash if row else None
 
-    if scan_decision == SCAN_BLOCK:
+    if scan_decision == SCAN_BLOCK and not (row is not None and row.scan_accepted_hash == current_hash):
+        # Withheld unless the user explicitly accepted this exact flagged text at pin review.
         return Exposure(False, "description flagged by the classifier", "injection")
     if scan_decision in (SCAN_ERROR, None):
         return Exposure(False, "description not scanned (classifier unavailable)", "scan_error")

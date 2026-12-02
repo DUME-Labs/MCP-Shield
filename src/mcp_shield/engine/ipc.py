@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from ..paths import ENV_HOME, data_dir, ensure_private_dir, runtime_dir, write_private_file
+from ..paths import ENV_HOME, data_dir, ensure_private_dir, runtime_dir
 
 MAX_FRAME = 64 * 1024 * 1024
 PROTOCOL_VERSION = 1
@@ -42,6 +42,10 @@ class IPCError(ConnectionError):
 
 class AuthError(IPCError):
     pass
+
+
+class EngineSecretMismatch(AuthError):
+    """A running engine refused this client's secret: starting another engine cannot help."""
 
 
 # --------------------------------------------------------------------------- framing
@@ -74,17 +78,65 @@ async def write_frame(writer: asyncio.StreamWriter, obj: dict[str, Any]) -> None
 # --------------------------------------------------------------------------- secret + endpoint
 
 
+SECRET_BYTES = 32
+
+
+def _read_secret(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def load_secret(create: bool = True) -> bytes:
+    """The per-user engine secret, created on first use.
+
+    Creation is race-free: a host often starts several front-ends at once, each of which may
+    start an engine. Every creator writes its candidate to a private temporary file and
+    publishes it with an exclusive link, so the first one wins and every process — engines
+    and front-ends alike — ends up reading the same bytes from disk.
+    """
     path = data_dir() / SECRET_FILE
-    if path.exists():
-        data = path.read_bytes()
-        if len(data) >= 32:
-            return data
+    data = _read_secret(path)
+    if data is not None and len(data) >= SECRET_BYTES:
+        return data
     if not create:
         raise AuthError(f"engine secret missing: {path}")
-    data = secrets.token_bytes(32)
-    write_private_file(path, data)
+    ensure_private_dir(path.parent)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        os.write(fd, secrets.token_bytes(SECRET_BYTES))
+    finally:
+        os.close(fd)
+    try:
+        if data is not None:  # a truncated secret from an interrupted write: replace it
+            os.replace(tmp, path)
+        else:
+            _publish_exclusive(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if os.name == "posix":
+        os.chmod(path, 0o600)
+    data = _read_secret(path)
+    if data is None or len(data) < SECRET_BYTES:
+        raise AuthError(f"engine secret could not be created: {path}")
     return data
+
+
+def _publish_exclusive(tmp: Path, path: Path) -> None:
+    """Put ``tmp`` at ``path`` unless ``path`` already exists; never overwrite it."""
+    try:
+        os.link(tmp, path)
+    except FileExistsError:
+        return  # another process published first; its secret is the one everyone uses
+    except OSError:
+        if sys.platform != "win32":
+            raise
+        try:  # a Windows volume without hard links: rename never overwrites there
+            os.rename(tmp, path)
+        except FileExistsError:
+            return
 
 
 def endpoint() -> str:
@@ -134,6 +186,8 @@ async def server_handshake(reader: asyncio.StreamReader, writer: asyncio.StreamW
     if reply.get("t") != "auth" or len(client_nonce) < 32:
         raise AuthError("malformed authentication")
     if not hmac.compare_digest(str(reply.get("mac", "")), _mac(secret, "client", server_nonce, client_nonce)):
+        with contextlib.suppress(Exception):  # tell the client, so it stops instead of starting engines
+            await write_frame(writer, {"t": "auth_failed"})
         raise AuthError("client failed the challenge")
     await write_frame(writer, {"t": "auth_ok", "mac": _mac(secret, "server", server_nonce, client_nonce)})
 
@@ -148,6 +202,11 @@ async def client_handshake(reader: asyncio.StreamReader, writer: asyncio.StreamW
         writer, {"t": "auth", "nonce": client_nonce, "mac": _mac(secret, "client", server_nonce, client_nonce)}
     )
     reply = await asyncio.wait_for(read_frame(reader), HANDSHAKE_TIMEOUT)
+    if reply.get("t") == "auth_failed":
+        raise EngineSecretMismatch(
+            "the running engine does not accept this user's engine secret — stop it with "
+            "`mcp-shield engine --stop`; the next front-end starts a fresh one"
+        )
     if reply.get("t") != "auth_ok" or not hmac.compare_digest(
         str(reply.get("mac", "")), _mac(secret, "server", server_nonce, client_nonce)
     ):
@@ -216,3 +275,24 @@ async def open_connection(address: str | None = None) -> tuple[asyncio.StreamRea
 
         return await connect_pipe(address, MAX_FRAME + 8)
     return await asyncio.open_unix_connection(address, limit=MAX_FRAME + 8)
+
+
+async def endpoint_in_use(address: str | None = None) -> bool:
+    """True if something already answers on the engine endpoint.
+
+    An engine checks this before loading its model, so the extra engines that front-ends
+    start at the same moment exit at once instead of each loading the classifier first.
+    """
+    address = address or endpoint()
+    if sys.platform != "win32" and not Path(address).exists():
+        return False
+    try:
+        reader, writer = await asyncio.wait_for(open_connection(address), 2.0)
+    except (OSError, asyncio.TimeoutError):
+        return False
+    with contextlib.suppress(Exception):  # take the engine's greeting, so it sees a clean goodbye
+        await asyncio.wait_for(read_frame(reader), 1.0)
+    writer.close()
+    with contextlib.suppress(Exception):
+        await writer.wait_closed()
+    return True

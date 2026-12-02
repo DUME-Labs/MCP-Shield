@@ -20,7 +20,7 @@ from typing import Any
 
 from .paths import data_dir, ensure_private_dir
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS servers (
@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS pins (
     scanned REAL,
     first_seen REAL NOT NULL,
     updated REAL NOT NULL,
+    scan_accepted_hash TEXT,
     PRIMARY KEY (server, kind, name)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -163,6 +164,11 @@ class PinRow:
     scanned: float | None
     first_seen: float
     updated: float
+    scan_accepted_hash: str | None = None  # a flagged description the user explicitly accepted
+
+    @property
+    def flag_accepted(self) -> bool:
+        return self.scan_accepted_hash is not None and self.scan_accepted_hash == self.current_hash
 
     @property
     def changed(self) -> bool:
@@ -188,6 +194,9 @@ class Store:
         self._db.execute("PRAGMA busy_timeout=5000")
         with self._lock:
             self._db.executescript(_SCHEMA)
+            pin_columns = {r[1] for r in self._db.execute("PRAGMA table_info(pins)")}
+            if "scan_accepted_hash" not in pin_columns:  # databases created before schema 2
+                self._db.execute("ALTER TABLE pins ADD COLUMN scan_accepted_hash TEXT")
             self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def close(self) -> None:
@@ -258,6 +267,7 @@ class Store:
                 r["scanned"],
                 r["first_seen"],
                 r["updated"],
+                r["scan_accepted_hash"],
             )
         return out
 
@@ -305,20 +315,27 @@ class Store:
                 ),
             )
 
-    def accept_pins(self, server: str, items: list[tuple[str, str]] | None = None) -> int:
-        """Accept the current definitions (all, or the listed ``(kind, name)`` items). Returns the count."""
+    def accept_pins(
+        self, server: str, items: list[tuple[str, str]] | None = None, *, include_flagged: bool = False
+    ) -> int:
+        """Accept the current definitions (all, or the listed ``(kind, name)`` items). Returns the count.
+
+        Descriptions the classifier flagged stay withheld unless ``include_flagged`` is set: that
+        is the user's explicit second confirmation, and it covers only the exact text reviewed.
+        """
+        accept = "accepted_hash=current_hash, accepted_def=current_def"
+        if include_flagged:
+            accept += (
+                ", scan_accepted_hash=CASE WHEN scan_decision='block' THEN current_hash ELSE scan_accepted_hash END"
+            )
         with self.tx() as db:
             if items is None:
-                n = db.execute(
-                    "UPDATE pins SET accepted_hash=current_hash, accepted_def=current_def WHERE server=?",
-                    (server,),
-                ).rowcount
+                n = db.execute(f"UPDATE pins SET {accept} WHERE server=?", (server,)).rowcount  # noqa: S608
             else:
                 n = 0
                 for kind, name in items:
                     n += db.execute(
-                        "UPDATE pins SET accepted_hash=current_hash, accepted_def=current_def "
-                        "WHERE server=? AND kind=? AND name=?",
+                        f"UPDATE pins SET {accept} WHERE server=? AND kind=? AND name=?",  # noqa: S608
                         (server, kind, name),
                     ).rowcount
             db.execute("UPDATE servers SET status='accepted', status_reason=NULL WHERE name=?", (server,))

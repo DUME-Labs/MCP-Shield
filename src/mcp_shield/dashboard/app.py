@@ -170,7 +170,8 @@ def make_dashboard_app(engine: Engine, token: str, port: int) -> Starlette:
         if body.get("confirm") is not True:
             return ok({"error": "re-pinning requires explicit confirmation"}, 400)
         items = [tuple(i) for i in body.get("items") or []] or None
-        n = inspector.accept_pins(request.path_params["server"], items)  # type: ignore[arg-type]
+        include_flagged = body.get("include_flagged") is True  # the second, explicit confirmation
+        n = inspector.accept_pins(request.path_params["server"], items, include_flagged=include_flagged)  # type: ignore[arg-type]
         return ok({"accepted": n})
 
     async def release(request: Request) -> Response:
