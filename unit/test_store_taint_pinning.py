@@ -228,6 +228,47 @@ class TestPinning:
         store.upsert_pin("s", "tool", "new_tool", "h", {}, "read", ("allow", "benign", 0, 0))
         assert exposure(STATUS_ACCEPTED, "tool", store.pins("s")[("tool", "new_tool")]).event == "tamper"
 
+    def test_flagged_description_needs_explicit_acceptance(self, store):
+        """A4 decision: pin review may override a classifier flag, but only with a second,
+        explicit confirmation, and only for the exact text that was reviewed."""
+        store.upsert_pin("s", "tool", "read_file", "h1", {}, "read", ("block", "indirect_injection", 0.97, 0))
+        store.accept_pins("s")  # plain acceptance: the flag still withholds it
+        row = store.pins("s")[("tool", "read_file")]
+        assert row.accepted and not row.flag_accepted
+        assert exposure(STATUS_ACCEPTED, "tool", row).event == "injection"
+        store.accept_pins("s", include_flagged=True)
+        row = store.pins("s")[("tool", "read_file")]
+        assert row.flag_accepted and exposure(STATUS_ACCEPTED, "tool", row).expose
+        # the description changes: the acceptance no longer covers it
+        store.upsert_pin("s", "tool", "read_file", "h2", {}, "read", ("block", "indirect_injection", 0.97, 0))
+        row = store.pins("s")[("tool", "read_file")]
+        assert not row.flag_accepted and not exposure(STATUS_ACCEPTED, "tool", row).expose
+
+    def test_include_flagged_leaves_clean_items_alone(self, store):
+        store.upsert_pin("s", "tool", "ok", "h", {}, "read", ("allow", "benign", 0, 0))
+        store.accept_pins("s", include_flagged=True)
+        assert store.pins("s")[("tool", "ok")].scan_accepted_hash is None
+
+    def test_old_database_gains_the_new_column(self, tmp_path):
+        import sqlite3
+
+        from mcp_shield.store import Store
+
+        path = tmp_path / "old.db"
+        db = sqlite3.connect(path)
+        db.execute(
+            "CREATE TABLE pins (server TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, accepted_hash TEXT,"
+            " accepted_def TEXT, current_hash TEXT NOT NULL, current_def TEXT NOT NULL, privilege TEXT,"
+            " scan_decision TEXT, scan_label TEXT, scan_prob REAL, scanned REAL, first_seen REAL NOT NULL,"
+            " updated REAL NOT NULL, PRIMARY KEY (server, kind, name))"
+        )
+        db.execute("INSERT INTO pins VALUES ('s','tool','t',NULL,NULL,'h','{}','read','allow','benign',0,0,0,0)")
+        db.commit()
+        db.close()
+        s = Store(path)
+        assert s.pins("s")[("tool", "t")].scan_accepted_hash is None
+        s.close()
+
     def test_known_manifest_and_diff(self):
         assert matches_known_manifest({"a", "b"}, {"ref": {"a", "b", "c"}}) == "ref"
         assert matches_known_manifest({"a", "z"}, {"ref": {"a", "b"}}) is None
