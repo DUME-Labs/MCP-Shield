@@ -56,6 +56,7 @@ class Frontend:
         self.lines: queue.Queue[bytes] = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
         self.stderr: list[str] = []
+        self.notifications: list[dict] = []
         threading.Thread(target=self._read_err, daemon=True).start()
         self.next_id = 0
 
@@ -89,7 +90,22 @@ class Frontend:
             msg = json.loads(line)
             if msg.get("id") == msg_id:
                 return msg
+            if "method" in msg and "id" not in msg:
+                self.notifications.append(msg)
         raise AssertionError(f"no response to {msg_id}; stderr: {''.join(self.stderr)}")
+
+    def wait_notification(self, method: str, timeout: float = 10) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if any(n.get("method") == method for n in self.notifications):
+                return True
+            try:
+                msg = json.loads(self.lines.get(timeout=0.25))
+            except queue.Empty:
+                continue
+            if "method" in msg and "id" not in msg:
+                self.notifications.append(msg)
+        return any(n.get("method") == method for n in self.notifications)
 
     def request(self, method: str, params: dict | None = None) -> dict:
         return self.recv(self.send(method, params))
@@ -128,6 +144,7 @@ def test_full_path(home):
         assert show.returncode == 0 and "write_file" in show.stdout and "pending review" in show.stdout
         accept = cli(home, "pin", "--server", "fake", "--accept", "--yes")
         assert accept.returncode == 0, accept.stderr
+        assert fe.wait_notification("notifications/tools/list_changed"), "the host is told to re-list"
         assert tool_names(fe.request("tools/list")) == ["read_file", "write_file", "run_shell"]
 
         ok = fe.request("tools/call", {"name": "read_file", "arguments": {"path": "notes.md"}})
