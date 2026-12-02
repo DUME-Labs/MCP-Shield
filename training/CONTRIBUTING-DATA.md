@@ -87,6 +87,29 @@ python -m mcp_shield_train contributions check path/to/contributions/       # th
 Errors must be fixed. Warnings (a duplicate of an earlier line, a gap in your numbering)
 are reported and resolved when the dataset is assembled. Pull requests run the same check.
 
+Then run the quality audit, which compares your file with everything already merged:
+
+```bash
+python -m mcp_shield_train contributions audit path/to/contributions/ --new path/to/contributions/rishikesh-004.jsonl
+```
+
+Every pull request runs it too and shows the report on the check's summary page. **The check
+fails** when a new file has:
+
+- an attack whose `group` has no benign twin (synthetic data);
+- a `group` id that another file already uses;
+- a text nearly identical to one with a different label (a label conflict);
+- `description_poisoning` outside a description field (`description`, `inputSchema.….description`);
+- a synthetic `source` without the model id (`synthetic/<exact model id>`);
+- a synthetic batch of fewer than **600 lines**.
+
+It **warns** (and does not fail) about near-duplicates, a language tag that does not match the
+text (romanised Hindi, Telugu, … is fine), stray whitespace, a description field used for an
+injection that is not description poisoning, attack `notes` that do not name the technique,
+hard negatives under 25 % of the benign lines, and many look-alike documents (one template with
+the names swapped). Problems inside already-merged files are listed for information and never
+block someone else's pull request.
+
 ## 5. Push or open a pull request
 
 - **Team members** push their new file to the dataset branch.
