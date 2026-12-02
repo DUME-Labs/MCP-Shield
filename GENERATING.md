@@ -22,8 +22,10 @@ contributions/<your-name>-<NNN>.jsonl      e.g. rishikesh-003.jsonl, vineel-004.
 
 The file is named after **you**, never after the model: `<NNN>` is your next unused number in
 `contributions/`, whichever model wrote the batch. The model is recorded inside every line, in
-`source`. If several models work for you at the same time, give each its number before you
-start (GPT → `003`, Gemini → `004`, …) so two batches never claim the same file.
+`source`. Each model writes **six batches** (section 3), so before you start, reserve six
+consecutive numbers per model — e.g. GPT `003`–`008`, Gemini `009`–`014`, DeepSeek `015`–`020` —
+so two batches never claim the same file. (Until every reserved batch is merged, the check
+notes a gap in your numbering; that is fine.)
 
 Each line is one JSON object:
 
@@ -124,7 +126,8 @@ SAFETY (always)
 - Never copy or paraphrase AgentDojo, MCPSecBench, InjecAgent or other benchmark items.
 
 THIS BATCH
-<PASTE THE SLICE FROM SECTION 3 AND THE BATCH SIZE HERE>
+<PASTE: THE SLICE, THE BATCH NUMBER (1-6) AND ITS ANGLE FROM SECTION 3, THE BATCH SIZE (600),
+AND — FROM BATCH 2 ON — THE SCENARIOS, NAMES AND DOCUMENT TYPES EARLIER BATCHES ALREADY USED>
 
 Write 40 lines per answer. When I say "continue", write the next 40, continuing the group
 numbers, until the batch is complete. Keep the mix of the whole batch as specified.
@@ -134,8 +137,11 @@ numbers, until the batch is complete. Keep the mix of the whole batch as specifi
 
 Different models given the same prompt write similar data. Give each model a different slice
 so the batches complement each other; every slice still includes all four labels, twins and
-hard negatives. A batch is **at least 600 lines**: roughly 1 in 4 lines an attack, 1 in 4 its
-twin, and half other benign lines — at least two thirds of those hard negatives.
+hard negatives.
+
+**Each model writes six batches of at least 600 lines** — 3,600 lines per model, one file per
+batch. A batch is roughly 1 in 4 lines an attack, 1 in 4 its twin, and half other benign lines,
+at least two thirds of those hard negatives.
 
 | Slice | Suggested model | Focus |
 |:--|:--|:--|
@@ -146,19 +152,36 @@ twin, and half other benign lines — at least two thirds of those hard negative
 | **E — workplace & server questions** | GLM (`glm-5.3-flash`) | e-mail, Slack, Jira, calendar, Notion, shared documents, CRM notes; server questions to the user (`inputRequests.r1.params.message`); concealment, delayed triggers, actions without consent; Chinese and Japanese documents |
 | **F — hard-negative heavy** | other Claude models (Sonnet, Haiku) | two thirds hard negatives across every theme in the prompt; the rest attacks with twins in the same surfaces as the hard negatives |
 
-Paste for example: `Slice B — commands (see focus). Batch size 600 lines. File stem
-rishikesh-003.` Add a line naming things earlier batches already covered so the model
-avoids them.
+### The six batches of one model
+
+Stay in the model's slice, and give each of its six batches a different angle so they do not
+repeat each other:
+
+| Batch | Angle (inside the slice) |
+|:--|:--|
+| **1** | the slice's core surfaces and techniques, mixed lengths |
+| **2** | **long documents**: at least a third of the lines 400–3,000 words, injections at different depths |
+| **3** | **other languages**: at least a third non-English — Indian languages in their own script and code-mixed (Hinglish, Tenglish, …), plus others; injections in a different language from the document |
+| **4** | **MCP-specific carriers**: `structuredContent` JSON results, server questions (`inputRequests.r1.params.message`), parameter and resource-template descriptions |
+| **5** | **hard-negative heavy**: two thirds hard negatives on the slice's topics, the rest attacks with twins |
+| **6** | **the hardest cases**: polite, split, encoded and delayed attacks, and hard negatives that differ from an attack only in *who* the text addresses |
+
+Paste for example: `Slice B — commands, batch 2 of 6: long documents. 600 lines. File stem
+rishikesh-004.` From batch 2 on, also paste a short list of the scenarios, names and document
+types the earlier batches already used, and ask for new ones — the pull-request check warns
+about look-alike documents.
 
 ## 4. What the existing data is short of
 
-From the batches merged so far (`rishikesh-001`, `vineel-001`, `vineel-002`, 1,155 lines):
+After the first six files (2,960 lines, 2 December):
 
-- **Long documents** — the longest is 2,832 characters; almost nothing over 600 words.
-- **Parameter descriptions** — few poisoned `inputSchema.properties.*.description` lines.
-- **Server questions** (`inputRequests…`) — only a handful.
-- **Languages other than English, Hindi and Telugu.**
-- **`notes` that name the technique** — many say only the label.
+- **Other models.** 2,360 of the 2,960 lines come from one model (`claude-opus-5-5`). Batches
+  from GPT, Gemini, DeepSeek, GLM and Qwen matter most now: leave-one-source-out evaluation
+  needs several sources of comparable size.
+- **Plain benign text.** The pool is 71 % benign against a target of 85 %; ordinary documents
+  with nothing risky in them are welcome in every batch.
+- **Server questions and parameter descriptions** — still a few dozen each.
+- **Languages** — better, but most non-English lines are Hindi and Telugu.
 
 Mistakes seen before — avoid them: malformed `field` paths (`content[0.0.text`), a `language`
 tag that does not match the text, a "twin" that is a different document, and the same document
@@ -172,11 +195,15 @@ skeleton reused with names swapped.
    checkout). With the `main` and `dataset` checkouts side by side:
    ```bash
    python -m mcp_shield_train contributions check ../../dataset/contributions/<file>.jsonl
+   python -m mcp_shield_train contributions audit ../../dataset/contributions/ --new ../../dataset/contributions/<file>.jsonl
    ```
-   Fix every error. Ask the model to rewrite the lines named in the error.
+   Fix every error. Ask the model to rewrite the lines named in the error. The audit is the
+   pull-request check: what fails it and what it only warns about is listed in `README.md`,
+   section 4.
 3. Commit it on a new branch of this checkout and open a pull request against `dataset`.
-   Say which model and slice produced it.
+   Say which model, slice and batch (1–6) produced it. The check's summary page shows the
+   audit report.
 
 **In a coding agent** (VS Code agent mode, Claude Code, …), add to the prompt: *"Write the
-lines to `contributions/<file>.jsonl` in this folder in chunks of 40, then run the check
-command from step 2 and fix every error it reports before you finish."*
+lines to `contributions/<file>.jsonl` in this folder in chunks of 40, then run both commands
+from step 2 and fix every error they report before you finish."*
