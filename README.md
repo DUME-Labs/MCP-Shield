@@ -323,7 +323,7 @@ _Department of Computer Science & Engineering (AI & ML), Keshav Memorial Institu
 | DUM-E (agent, supervised by Rishikesh) | [@DUME-AI](https://github.com/DUME-AI) | Dataset checker field-path warning (#1, #3), generated `rishikesh-001` |
 | Vineel Yerubandi | [@Vineel12](https://github.com/Vineel12) | Dataset (`vineel-001`, `vineel-002`: hard negatives, Telugu / Hindi, command injection), interim-classifier error analysis, docs |
 | Shivatarak Reddy | | |
-| ES Heron | | |
+| ES Heron |[solomonheron](https://github.com/solomonheron) | |
 
 Training data lives on the [`dataset`](https://github.com/DUME-Labs/MCP-Shield/tree/dataset) branch; every contributor is credited in the model card of each release trained on their data. Want to add examples? See [training/CONTRIBUTING-DATA.md](training/CONTRIBUTING-DATA.md). Full history: [contributors graph](https://github.com/DUME-Labs/MCP-Shield/graphs/contributors).
 
