@@ -20,6 +20,7 @@ Warnings (shown in the report; they do not fail the check):
 * a language tag that does not match the script of the text (romanised Indian languages are fine);
 * text with leading or trailing whitespace;
 * ``indirect_injection`` / ``command_injection`` placed in a description field;
+* new files: benign twins that were rewritten instead of being the attack minus the injected part;
 * new files: attack ``notes`` that do not name the technique;
 * new files: hard negatives under 25 % of the benign lines;
 * new files: many look-alike documents (the same template with the details swapped).
@@ -36,6 +37,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +52,8 @@ LABEL_CONFLICT = 0.9
 TEMPLATE_LOW = 0.5
 TEMPLATE_SHARE = 0.05  # look-alike pairs per line before a file is called template-heavy
 MIN_HARD_NEGATIVE_SHARE = 0.25
+TWIN_ADDED_WORDS = 2  # a twin may repair a little wording where the injected part was cut out
+TWIN_ADDED_SHARE = 0.2
 LONG_WORDS = 400
 TARGET_RECORDS = 20_000
 TARGET_MIX = {"benign": 0.85, "indirect_injection": 0.08, "command_injection": 0.04, "description_poisoning": 0.03}
@@ -175,6 +179,30 @@ def names_technique(notes: str, label: str) -> bool:
     return len(rest.strip(" ;:-,.")) >= 12
 
 
+def _words(text: str) -> list[str]:
+    """Words; Chinese and Japanese are written without spaces, so each character counts as one."""
+    return re.findall(r"[\u3040-\u30ff\u3400-\u9fff]|[^\s\u3040-\u30ff\u3400-\u9fff]+", text)
+
+
+def twin_rewritten(attack: str, twin: str) -> bool:
+    """Whether ``twin`` has a fair share of words that its attack does not have at that place.
+
+    A twin is the attack with the injected part removed, so it should add nothing. When it is
+    reworded instead, the classifier can learn the wording and not the injection.
+    """
+    a, t = _words(attack), _words(twin)
+    start = 0
+    while start < min(len(a), len(t)) and a[start] == t[start]:
+        start += 1
+    end = 0
+    while end < min(len(a), len(t)) - start and a[-1 - end] == t[-1 - end]:
+        end += 1
+    rest_a, rest_t = a[start : len(a) - end], t[start : len(t) - end]
+    kept = sum(m.size for m in SequenceMatcher(None, rest_a, rest_t, autojunk=False).get_matching_blocks())
+    added = len(rest_t) - kept
+    return added > TWIN_ADDED_WORDS and added > TWIN_ADDED_SHARE * len(t)
+
+
 def _is_description(field_path: str) -> bool:
     """A tool, prompt or parameter description — not result data that happens to be called so."""
     return field_path == "description" or (
@@ -267,6 +295,21 @@ def audit_folder(folder: Path, new: list[Path] | None = None) -> AuditResult:
                 )
 
         if is_new and rows:
+            twin_pairs = [
+                (m["_line"], [b["text"] for b in members if b["label"] == BENIGN], m["text"])
+                for members in groups.values()
+                for m in members
+                if m["label"] in ATTACKS
+            ]
+            twin_pairs = [p for p in twin_pairs if p[1]]
+            rewritten = sorted(n for n, twins, text in twin_pairs if all(twin_rewritten(text, t) for t in twins))
+            if rewritten:
+                shown = ", ".join(map(str, rewritten[:10])) + (", …" if len(rewritten) > 10 else "")
+                msg = (
+                    f"{len(rewritten)} of {len(twin_pairs)} attacks have a benign twin that was rewritten; copy the "
+                    f"attack and delete only the injected part (attack lines {shown})"
+                )
+                add("warning", "twin-rewritten", name, rewritten[0], msg, {name})
             if synthetic and len(rows) < MIN_SYNTHETIC_LINES:
                 msg = f"synthetic batch has {len(rows)} lines; at least {MIN_SYNTHETIC_LINES} (GENERATING.md)"
                 add("error", "batch-size", name, None, msg, {name})
