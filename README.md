@@ -97,29 +97,27 @@ Full tier definitions, error types, and the canonical latency table live in [`02
 
 ## 💻 Quickstart
 
-> **Current status (Dec 2026):** the Stage 1 core is built and tested in CI on Windows, macOS and Linux. The first PyPI release and our own fine-tuned classifier (`mcp-shield-clf`) are not out yet; until they are, install from source and use the **interim classifier** (step 2). Progress is tracked in [CHECKLIST.md](CHECKLIST.md).
+> **Current status (Dec 2026):** version 0.1.0 is the first release, for testing. The Stage 1 core is built and tested in CI on Windows, macOS and Linux. The classifier is a first prototype trained on about 9,000 synthetic examples. Progress is tracked in [CHECKLIST.md](CHECKLIST.md).
 
 ### 1. Install
 
 ```bash
-pip install mcp-shield-llm          # after the first release (CHECKLIST A6)
-
-# until then, from source:
-pip install git+https://github.com/DUME-Labs/MCP-Shield.git
+pip install mcp-shield-llm
 ```
 
 ### 2. Download the classifier
 
 ```bash
-mcp-shield pull-model --interim
+mcp-shield pull-model
 ```
 
-Until `mcp-shield-clf` is trained and published, this installs a stand-in: [`protectai/deberta-v3-base-prompt-injection-v2`](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (Apache-2.0) at a pinned revision with pinned SHA-256s, fp32, about 750 MB, self-checked after install. `doctor` and the dashboard label it *interim*. It is English-only and not tuned on MCP traffic: on our own data it blocks text that merely quotes injection phrases or contains credential-looking config, and misses command injection inside tool results. Fine-tuning on our hard negatives is meant to fix that.
+This downloads our own classifier, `mcp-shield-clf` 0.0.1 (about 575 MB), and checks every file against the SHA-256 values in the package. It is a prototype: see "Classifier weights" in [OVERVIEW.md](OVERVIEW.md) for what it was trained on and how it did.
 
 ### 3. Check your machine
 
 ```bash
 mcp-shield doctor
+mcp-shield demo      # sample safe and unsafe messages through the real proxy
 ```
 
 Prints the OS, event loop, ONNX Runtime execution provider (CPU / CUDA / DirectML / CoreML), cache and data directories, whether the engine is running, what was downloaded, a 5-segment self-test with p50/p95 latency for *this* machine, and any servers in your host config that are not routed through the proxy (including OAuth-protected remote entries it cannot front yet).
@@ -232,7 +230,7 @@ All three are in the CI matrix; an accelerator is used only when `doctor`'s self
 
 **Minimum requirements** (estimates until Phase 5 measures them): Python 3.10–3.13 · about **1–1.5 GB of disk** for weights + dependencies (the interim model is ≈ 750 MB fp32; `mcp-shield-clf` will be ≈ 1.1 GB fp32 unless static int8 or fp16 passes the accuracy check in CHECKLIST C3b — dynamic int8 broke this model family; keep 2 GB free, more for a CUDA setup) · about **1 GB of RAM at peak** for the engine — once per user, however many servers you route; estimated for an int8 model, so expect more with fp32 until Phase 5 measures it — plus ≈ 30–50 MB per routed server (2 GB free minimum, 4 GB recommended) · any x64 or arm64 CPU, with the < 250 ms target defined on a 4-vCPU runner · a GPU with ≥ 2 GB VRAM if you want fp16 acceleration. `doctor` prints what it found on your machine.
 
-Weights come from Hugging Face Hub's free file hosting (`rishikesh/mcp-shield-clf` once published — CHECKLIST C6; the interim model from `protectai/deberta-v3-base-prompt-injection-v2` at a pinned revision), cached in the OS-appropriate directory via `platformdirs`, SHA-256 verified. An optional `HF_TOKEN` (free account) raises your download quota on shared networks; we never ship a shared token in the package. Full decision flow in [`07`](docs/07%20-%20Model%20Distribution%2C%20PyPI%20Packaging%20%26%20Local%20Dashboard.md).
+Weights come from Hugging Face Hub's free file hosting (`DUME-Labs/mcp-shield-clf`; the interim model from `protectai/deberta-v3-base-prompt-injection-v2` at a pinned revision), cached in the OS-appropriate directory via `platformdirs`, SHA-256 verified. An optional `HF_TOKEN` (free account) raises your download quota on shared networks; we never ship a shared token in the package. Full decision flow in [`07`](docs/07%20-%20Model%20Distribution%2C%20PyPI%20Packaging%20%26%20Local%20Dashboard.md).
 
 ---
 

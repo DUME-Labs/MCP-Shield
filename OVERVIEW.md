@@ -30,8 +30,9 @@ dashboard, under that reference.
 
 ```bash
 pip install mcp-shield-llm          # Python 3.10 – 3.13 on Windows, macOS or Linux
-mcp-shield pull-model --from <dir>  # install classifier weights (see "Classifier weights")
+mcp-shield pull-model               # download the classifier (about 575 MB) and check it
 mcp-shield doctor                   # checks the install and picks the fastest execution provider
+mcp-shield demo                     # sample safe and unsafe messages through the real proxy
 ```
 
 ONNX Runtime ships as mutually exclusive wheels. The package depends on the CPU wheel;
@@ -74,6 +75,7 @@ mcp-shield pin --server github --accept
 | `pull-model [--from DIR]` | install and verify classifier weights |
 | `pin --server S [--show \| --accept \| --forget]` | capability pins |
 | `events [--ref R]` / `action --ref R --do …` | the event store and the dashboard's actions, from a terminal |
+| `demo` | sample safe and unsafe messages through the installed proxy, engine and classifier |
 | `benchmark --suite latency \| replay` | latency per tier; FPR / recall on a labelled JSONL |
 
 ### Configuration
@@ -109,18 +111,21 @@ front-end blocks traffic in both directions (fail closed).
 
 ## Classifier weights
 
-The weights are not in the package. Until `mcp-shield-clf` is published, install the
-**interim** classifier — an off-the-shelf prompt-injection model, pinned and self-checked —
-or a model you have built:
+The weights are not in the package. `mcp-shield pull-model` downloads `mcp-shield-clf` from
+[Hugging Face](https://huggingface.co/DUME-Labs/mcp-shield-clf) and refuses any file whose SHA-256 differs from the one shipped in the
+package.
 
 ```bash
-mcp-shield pull-model --interim                # ~750 MB download; English only, a stand-in
-mcp-shield pull-model --from path/to/model     # model.onnx, tokenizer.json, mcp_shield_clf.json
+mcp-shield pull-model                          # mcp-shield-clf 0.0.1 (prototype), about 575 MB
+mcp-shield pull-model --from path/to/model     # a model you have built
+mcp-shield pull-model --interim                # the off-the-shelf stand-in used before 0.1.0
 ```
 
-The interim model is labelled as such by `doctor` and the dashboard. It blocks some harmless
-text (quoted injection phrases, credential-looking content) and misses command injection in
-result text; the fine-tuned `mcp-shield-clf` replaces it.
+**This first classifier is a prototype.** It is fine-tuned from `microsoft/mdeberta-v3-base` on about
+9,000 [synthetic examples](https://huggingface.co/datasets/DUME-Labs/mcp-shield-dataset) written by AI models, most of them in English. On 905
+held-out examples it blocked 154 of 168 attacks (91.7%) and wrongly blocked 5 of 737 safe texts (0.7%). That test set
+comes from the same collection as the training data, so expect lower accuracy on real traffic. Do
+not rely on it as your only protection.
 
 Without a model, the engine fails closed: untrusted content is blocked and tool
 descriptions are withheld. `--fail-open` exists for development only.

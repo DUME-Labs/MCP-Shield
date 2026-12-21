@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -24,12 +25,18 @@ INSTALLED_FILE = "installed.json"
 MODEL_FILES = ("model.onnx", "model.fp16.onnx", "tokenizer.json", META_FILE)
 REQUIRED_FILES = ("model.onnx", "tokenizer.json", META_FILE)
 
-# Pinned releases. Filled in when a model version is published; ``None`` means "not yet".
+# Pinned releases. ``url`` is the download folder of one exact commit; without it the files come
+# from the Hub repository ``repo``. A ``revision`` of ``None`` means "not published yet".
 REGISTRY: dict[str, dict[str, Any]] = {
     "mcp-shield-clf": {
-        "repo": "rishikesh/mcp-shield-clf",
-        "revision": None,
-        "sha256": {},
+        "repo": "DUME-Labs/mcp-shield-clf",
+        "revision": "v0.0.1",
+        "url": "https://huggingface.co/DUME-Labs/mcp-shield-clf/resolve/8e6a5ace89dd294a2953bc746fd61ee56818b8e8",
+        "sha256": {
+            "model.onnx": "d8b16e8d7334427c142d7bad8fa76510804cfef8b1e362b5c9acad3baf0b2f02",
+            "tokenizer.json": "89ee6ed21d345eba7ad360473bde026240d8cf42fc67723b61162d9605784efa",
+            "mcp_shield_clf.json": "32e135cfd4e9668e0e1f4e14cb35a2b0a505a96cb265325c9fc38cf044ee5194",
+        },
     },
 }
 
@@ -99,10 +106,59 @@ def install_from(source: Path, config: SecurityConfig) -> Path:
     return target
 
 
+def _download(url: str, target: Path, digest: str, attempts: int = 3) -> None:
+    """Stream ``url`` to ``target``, keeping it only if its SHA-256 is ``digest``."""
+    import httpx
+
+    part = target.with_name(target.name + ".part")
+    for attempt in range(1, attempts + 1):
+        h, done, shown = hashlib.sha256(), 0, -1
+        try:
+            with httpx.stream("GET", url, follow_redirects=True, timeout=60.0) as r, open(part, "wb") as fh:
+                r.raise_for_status()
+                total = int(r.headers.get("content-length") or 0)
+                for block in r.iter_bytes(1 << 20):
+                    fh.write(block)
+                    h.update(block)
+                    done += len(block)
+                    percent = 100 * done // total if total else 0
+                    if percent >= shown + 5:
+                        shown = percent
+                        text = f"\r  {target.name}: {done / 1e6:.0f} MB ({percent}%)"
+                        print(text, end="", file=sys.stderr, flush=True)
+            print(file=sys.stderr)
+        except (httpx.HTTPError, OSError) as exc:
+            part.unlink(missing_ok=True)
+            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
+            if attempt == attempts or 400 <= status < 500:
+                raise ModelError(f"download of {target.name} failed: {exc}") from exc
+            print(f"\n  {target.name}: connection problem, trying again", file=sys.stderr)
+            continue
+        if h.hexdigest() != digest:
+            part.unlink(missing_ok=True)
+            raise ModelError(f"{target.name}: checksum does not match the pinned value — file removed")
+        part.replace(target)
+        return
+
+
+def _pull_url(entry: dict[str, Any], target: Path) -> Path:
+    pinned = dict(entry["sha256"])
+    target.mkdir(parents=True, exist_ok=True)
+    for name, digest in pinned.items():
+        path = target / name
+        if not (path.exists() and sha256_file(path) == digest):
+            _download(f"{entry['url']}/{name}", path, digest)
+    write_private_file(
+        target / INSTALLED_FILE,
+        json.dumps({"source": entry["url"], "pinned": True, "sha256": pinned}, indent=2).encode(),
+    )
+    return target
+
+
 def pull(
     config: SecurityConfig, *, allow_unpinned: bool = False, token: str | None = None, include_fp16: bool = False
 ) -> Path:
-    """Download the pinned release from the Hub and verify every file."""
+    """Download the pinned release and verify every file."""
     entry = REGISTRY.get(config.classifier_model)
     if entry is None:
         raise ModelError(f"unknown model {config.classifier_model!r}")
@@ -112,6 +168,8 @@ def pull(
             f"no release of {config.classifier_model} is pinned in this version of MCP-Shield yet; install a locally "
             "built model with `mcp-shield pull-model --from <dir>`, or pass --allow-unpinned for development"
         )
+    if entry.get("url"):
+        return _pull_url(entry, model_dir(config))
     from huggingface_hub import hf_hub_download
 
     target = model_dir(config)

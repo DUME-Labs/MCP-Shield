@@ -8,7 +8,8 @@
    as the ``MatMul`` weights — the 250k × 768 table is most of the model. An **fp16** graph
    is written for GPUs.
 3. **Quantisation gate**: int8 ships only if it costs ≤ 0.5 points of recall at the
-   operating FPR versus fp32 on validation; otherwise fp32 ships as ``model.onnx``.
+   operating FPR versus fp32 on validation; otherwise fp32 ships as ``model.onnx``,
+   with its weights stored as fp16 (half the size, same arithmetic).
 4. **Calibrate on the shipped graph** through the runtime's own encoder, so thresholds
    match exactly what the engine will compute, then write ``mcp_shield_clf.json`` with
    labels, temperature, chunking, the threshold table, embedding calibration and the
@@ -100,6 +101,34 @@ def convert_fp16(fp32: Path, out: Path) -> Path | None:
     return target
 
 
+def store_weights_fp16(fp32: Path, out: Path, min_values: int = 4096) -> Path:
+    """The fp32 graph with its large weights stored as fp16 and cast back when the model loads.
+
+    Halves the download. All arithmetic still runs in fp32, on any execution provider: ONNX
+    Runtime folds the casts into fp32 constants at session creation.
+    """
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    model = onnx.load(str(fp32))
+    casts = []
+    for init in model.graph.initializer:
+        if init.data_type != TensorProto.FLOAT:
+            continue
+        values = numpy_helper.to_array(init)
+        if values.size < min_values or np.abs(values).max() > np.finfo(np.float16).max:
+            continue
+        name = init.name
+        init.CopyFrom(numpy_helper.from_array(values.astype(np.float16), name + "_fp16"))
+        casts.append(helper.make_node("Cast", [name + "_fp16"], [name], name=name + "_cast", to=TensorProto.FLOAT))
+    nodes = [*casts, *model.graph.node]
+    del model.graph.node[:]
+    model.graph.node.extend(nodes)
+    target = out / "model.fp16-stored.onnx"
+    onnx.save(model, str(target))
+    return target
+
+
 def _write_meta(directory: Path, meta: dict[str, Any]) -> None:
     (directory / META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
@@ -168,7 +197,7 @@ def build_release(
     int8_logits, _ = runtime_logits(staged(int8, "int8"), val)
     r32, r8 = _doc_recall(fp32_logits, val, 0.005), _doc_recall(int8_logits, val, 0.005)
     ship_int8 = r8 >= r32 - QUANT_GATE
-    shipped = int8 if ship_int8 else fp32
+    shipped = int8 if ship_int8 else store_weights_fp16(fp32, work)
 
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy2(shipped, out / "model.onnx")
@@ -212,7 +241,7 @@ def build_release(
     meta["training"] = {
         **(training_info or {}),
         "quantization": {
-            "shipped": "int8" if ship_int8 else "fp32",
+            "shipped": "int8" if ship_int8 else "fp32 (weights stored as fp16)",
             "recall_fp32": r32,
             "recall_int8": r8,
             "gate": QUANT_GATE,
