@@ -121,8 +121,8 @@ mcp-shield pull-model --from path/to/model     # a model you have built
 mcp-shield pull-model --interim                # the off-the-shelf stand-in used before 0.1.0
 ```
 
-**This first classifier is a prototype.** It is fine-tuned from `microsoft/mdeberta-v3-base` on about
-9,000 [synthetic examples](https://huggingface.co/datasets/DUME-Labs/mcp-shield-dataset) written by AI models, most of them in English. On 905
+**This first classifier is a prototype.** It is fine-tuned from `microsoft/mdeberta-v3-base` on 7,266
+[synthetic examples](https://huggingface.co/datasets/DUME-Labs/mcp-shield-dataset) written by AI models, most of them in English. On 905
 held-out examples it blocked 154 of 168 attacks (91.7%) and wrongly blocked 5 of 737 safe texts (0.7%). That test set
 comes from the same collection as the training data, so expect lower accuracy on real traffic. Do
 not rely on it as your only protection.
