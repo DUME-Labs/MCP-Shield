@@ -35,7 +35,7 @@ classifiers = [
 # `mcp-shield doctor` prints, never an extra (the ONNX Runtime wheels are mutually exclusive).
 dependencies = [
     "onnxruntime>=1.17",
-    "tokenizers>=0.15",
+    "tokenizers>=0.15,<1",  # 1.0 removed Tokenizer.no_padding(), which Tier 3 calls
     "numpy>=1.24",
     "platformdirs>=4.0",
     "httpx>=0.27",
