@@ -20,7 +20,7 @@ _An inline, local firewall for MCP traffic: real-time defence against indirect p
 
 ### What MCP-Shield is (and isn't)
 
-- **WE ARE BUILDING**: a local security proxy — `pip install mcp-shield-llm`, then `mcp-shield proxy` — that sits between an MCP host (Claude Desktop, Cursor, your own agent) and its MCP servers and inspects **both directions** of traffic: tool descriptions, tool results, resource contents, server input requests, and call arguments. A secondary `@shield` decorator hardens servers you write yourself.
+- **WE ARE BUILDING**: a local security proxy — `pip install mcp-shield-llm`, then `mcp-shield proxy` — that sits between an MCP host (Claude Desktop, Cursor, your own agent) and its MCP servers and inspects **both directions** of traffic: tool descriptions, tool results, resource contents, server input requests, and call arguments. A secondary `@shield` decorator for servers you write yourself is planned for Stage 2.
 - **WE ARE NOT BUILDING**: new AI agents. MCP-Shield wraps and protects _any existing_ agent framework or MCP server.
 - **NOT RELATED TO** [`riseandignite/mcp-shield`](https://github.com/riseandignite/mcp-shield), a 2025 static scanner for installed MCP configs. MCP-Shield (this project) is an inline runtime firewall.
 
@@ -35,26 +35,26 @@ Spec revision **`2026-07-28`** made MCP stateless: protocol-level sessions and t
 
 ## 🎯 Target Users
 
-**Primary — individual developers & small teams.** Anyone running MCP servers or agents who wants real protection without a security team or a cloud bill: `pip install`, zero infra, $0 by default, full protection on a CPU-only laptop.
+**Primary — individual developers & small teams.** Anyone running MCP servers or agents who wants protection without a security team or a cloud bill: `pip install`, zero infra, $0 by default, and every check runs on a CPU-only laptop.
 
-**Secondary — enterprise SecOps & platform teams.** A basic enterprise set ships this semester (audit log + OTLP export, Docker / Kubernetes sidecar manifest, OAuth 2.1 validation with a policy map — Stage 1E); service-mesh, eBPF, SIEM connectors and IAM sync stay on the [Roadmap](#-roadmap). Basics are built *after* the core is benchmarked, so they never pull effort off the detection engine.
+**Secondary — enterprise SecOps & platform teams.** A basic enterprise set is planned but not built yet (audit log + OTLP export, Docker / Kubernetes sidecar manifest, OAuth 2.1 validation with a policy map — Stage 1E); service-mesh, eBPF, SIEM connectors and IAM sync stay on the [Roadmap](#-roadmap). Basics are built *after* the core is benchmarked, so they never pull effort off the detection engine.
 
 ---
 
 ## 🔥 Key Features
 
 - 🔀 **Local proxy, both directions**: `mcp-shield proxy` for wrapped stdio servers, non-OAuth HTTP servers, or servers you operate — no changes to your host or your servers. Each routed server gets a small front-end; all of them share one local engine that holds the model and the session state, so taint follows data from one server to another. (Third-party OAuth-protected remote servers: Stage 2, see [Known Limitations](#-known-limitations).)
-- 🚀 **Hot-path cascade under 50 ms on a GPU, under a quarter-second on CPU (targets)**: structural policy gate (<1 ms) → cache & signature layer (1–5 ms) → fine-tuned **86M-parameter encoder classifier** (≤40 ms per ≤512-token segment on GPU, ≤200 ms on CPU). Numbers are targets pending our benchmark — see [Benchmarks](#-benchmarks).
-- 🧠 **Classifier on every untrusted segment**, not just "suspicious-looking" ones: tool results, resources, tool/prompt descriptions, MRTR input requests, free-text arguments. Four classes: `benign`, `indirect_injection`, `command_injection`, `description_poisoning`. Adversarially trained against attacks on its own checkpoints.
+- 🚀 **Hot-path cascade under 50 ms on a GPU, under a quarter-second on CPU (targets)**: structural policy gate (<1 ms) → cache & signature layer (1–5 ms) → fine-tuned **mDeBERTa-v3 encoder classifier** (≤40 ms per ≤512-token segment on GPU, ≤200 ms on CPU). These are targets, and the 0.0.1 prototype does not meet the CPU classifier target yet — see [Benchmarks](#-benchmarks).
+- 🧠 **Classifier on every untrusted segment**, not just "suspicious-looking" ones: tool results, resources, tool/prompt descriptions, MRTR input requests, free-text arguments. Four classes: `benign`, `indirect_injection`, `command_injection`, `description_poisoning`. The current model is a first prototype; adversarial training against attacks on its own checkpoints is planned.
 - 📌 **Capability pinning + description scan + quarantine**: SHA-256 pins per tool catch rug-pulls; the classifier reads descriptions at `tools/list` time to catch first-contact poisoning; a server with no pin yet starts **quarantined** — dangerous tools withheld, results under strict taint — until you review and accept its manifest.
 - 🧭 **One-command coverage**: `mcp-shield install --host claude-desktop` routes every stdio and non-OAuth HTTP server in your host's MCP config through the proxy (backup kept, `uninstall` restores). OAuth-protected remote servers need the Stage 2 proxy-server pattern (see [Known Limitations](#-known-limitations)).
 - 🔦 **Spotlighting + host rules**: forwarded tool text is wrapped in `[MCP-Shield: untrusted data …]` markers so the host can see exactly what is data, and `mcp-shield rules --print` gives you a versioned instruction set (`H-1…`) for your host's system prompt — an advisory layer that sits *below* the classifier, never in place of it.
 - 🕶️ **No oracle**: a block sends nothing to the server and only an opaque `Request blocked by MCP-Shield policy (ref …)` to the host — no tier, class or probability. The reason lives in your dashboard, matched by the reference — a random, local ID that exists nowhere else and encodes nothing. To the injection's author, a block is indistinguishable from the model ignoring it; the proxy adds no identifying headers, so a server cannot tell it from the host.
-- 🏢 **Enterprise basics (Stage 1E)**: JSONL audit log with OTLP export, Docker / Kubernetes sidecar manifest, OAuth 2.1 bearer validation with a basic policy map.
+- 🏢 **Enterprise basics (Stage 1E, planned)**: JSONL audit log with OTLP export, Docker / Kubernetes sidecar manifest, OAuth 2.1 bearer validation with a basic policy map.
 - 🧬 **Session taint state + probe detection**: untrusted content is remembered outside the LLM, across every server (15-minute half-life, gone after 30 minutes); a later `write` / `execute` / `egress` call — or any call to a different remote server — whose arguments contain that content is blocked. You can approve a blocked call once in the dashboard and let the agent retry (Stage 2: approve it in the host, via MRTR). A streak of blocks escalates the session to `strict` and then quarantines the source, so an attacker gets no cheap feedback loop.
 - 🛑 **Argument policy for command injection**: every string argument is scanned; a hit in a path-, command- or URL-typed field blocks (canonicalisation + root allowlists, scheme/host allowlists), a hit anywhere else forces `strict` policy for that call; shell-executing tools get `mode = "shell"` (operators allowed, every call strict). The realistic defence for the 43% of servers Equixly found vulnerable.
 - 🎛️ **Localhost dashboard** with a flagged-request inspector (why, which tier, calibrated probability, one-click overrides scoped to what caught it — exact-hash allow for a classifier verdict, allow-once for a held call) — token-protected on every endpoint, because an unauthenticated localhost dashboard was CVE-2025-49596.
-- 💰 **$0 by default, 100% local**: one ONNX classifier downloaded once from Hugging Face Hub and SHA-256 verified; runs on CPU everywhere, faster with CUDA / DirectML / CoreML if present. Cloud APIs exist only as an opt-in, off-path explainer.
+- 💰 **$0 by default, 100% local**: one ONNX classifier downloaded once from Hugging Face Hub and SHA-256 verified; runs on CPU everywhere, faster with CUDA / DirectML / CoreML if present. Cloud APIs are planned only as an opt-in, off-path explainer (Stage 2).
 
 ---
 
@@ -72,7 +72,7 @@ graph TD
         T1 -->|"Untrusted free text"| T2["Tier 2: Cache & Signature Layer (1–5 ms)"]
         T2 -->|"Exact hash already cleared"| Pass
         T2 -->|"Known-bad / DoS guard"| Deny2["BLOCK: SecurityInjectionError"]
-        T2 -->|"New content"| T3["Tier 3: Encoder Injection Classifier (86M, adversarially trained; ≤40 ms GPU / ≤200 ms CPU per segment)"]
+        T2 -->|"New content"| T3["Tier 3: Encoder Injection Classifier (fine-tuned mDeBERTa-v3; targets ≤40 ms GPU / ≤200 ms CPU per segment)"]
         T3 -->|"benign"| Pass
         T3 -->|"abstain band"| Abst["ALLOW under strict policy + queue for review"]
         T3 -->|"attack class"| Deny2
@@ -152,6 +152,8 @@ Forwarded tool text is already wrapped in `[MCP-Shield: untrusted data …]` mar
 
 ### 6. Optional: `@shield` decorator for servers you write (Stage 2)
 
+> Planned: the decorator is not part of version 0.1.0, so this example does not run yet.
+
 ```python
 from mcp_shield import shield, SecurityConfig
 
@@ -209,7 +211,7 @@ graph LR
 from mcp_shield import SecurityConfig, ExplainerProvider
 
 config = SecurityConfig(
-    classifier_model="mcp-shield-clf",        # the single 86M classifier; version pinned via the model card
+    classifier_model="mcp-shield-clf",        # the single classifier; its version is pinned in the package
     taint_policy="standard",                  # "strict": every execute/egress call in a tainted session needs approval
     fpr_target=0.005,                         # picks the shipped operating threshold (FPR <= 0.5%)
     explainer=ExplainerProvider.NONE,         # Stage 2: LLAMA_CPP | OPENAI | DEEPSEEK | ANTHROPIC — opt-in, off the hot path
@@ -228,7 +230,7 @@ Stage 1 needs nothing beyond `pip install`: the classifier is one ONNX model (si
 
 All three are in the CI matrix; an accelerator is used only when `doctor`'s self-test shows it beats the CPU on your machine, and `doctor` prints the one-line wheel swap for CUDA / DirectML (the ONNX Runtime wheels are mutually exclusive, so it is never an extra). Details in `07` §6.
 
-**Minimum requirements** (estimates until Phase 5 measures them): Python 3.10–3.13 · about **1–1.5 GB of disk** for weights + dependencies (the interim model is ≈ 750 MB fp32; `mcp-shield-clf` will be ≈ 1.1 GB fp32 unless static int8 or fp16 passes the accuracy check in CHECKLIST C3b — dynamic int8 broke this model family; keep 2 GB free, more for a CUDA setup) · about **1 GB of RAM at peak** for the engine — once per user, however many servers you route; estimated for an int8 model, so expect more with fp32 until Phase 5 measures it — plus ≈ 30–50 MB per routed server (2 GB free minimum, 4 GB recommended) · any x64 or arm64 CPU, with the < 250 ms target defined on a 4-vCPU runner · a GPU with ≥ 2 GB VRAM if you want fp16 acceleration. `doctor` prints what it found on your machine.
+**Minimum requirements** (partly estimates until Phase 5 measures them): Python 3.10–3.13 · about **750 MB of disk** for weights + dependencies (`mcp-shield-clf` 0.0.1 is ≈ 575 MB with half-precision weights; int8 is not used because it cut validation recall from 92% to 23%; keep 2 GB free, more for a CUDA setup) · about **1.5 GB of RAM** for the engine — once per user, however many servers you route; a demo process holding the engine and the model used 1.4 GB on one Windows PC — plus ≈ 30–50 MB per routed server (2 GB free minimum, 4 GB recommended) · any x64 or arm64 CPU, with the < 250 ms target defined on a 4-vCPU runner · a GPU with ≥ 2 GB VRAM if you want fp16 acceleration. `doctor` prints what it found on your machine.
 
 Weights come from Hugging Face Hub's free file hosting (`DUME-Labs/mcp-shield-clf`; the interim model from `protectai/deberta-v3-base-prompt-injection-v2` at a pinned revision), cached in the OS-appropriate directory via `platformdirs`, SHA-256 verified. An optional `HF_TOKEN` (free account) raises your download quota on shared networks; we never ship a shared token in the package. Full decision flow in [`07`](docs/07%20-%20Model%20Distribution%2C%20PyPI%20Packaging%20%26%20Local%20Dashboard.md).
 
@@ -236,7 +238,7 @@ Weights come from Hugging Face Hub's free file hosting (`DUME-Labs/mcp-shield-cl
 
 ## 📊 Benchmarks
 
-**Status: evaluation pending.** The numbers below are the problem baseline from the base paper and our targets — not measured MCP-Shield results. We will replace the target column with measured values (mean ± sd over 3 seeds) after running the held-out evaluation described in [`03`](docs/03%20-%20Fine-Tuning%20%26%20Dataset%20Strategy.md) §9.
+**Status: public benchmarks pending.** The first table is the problem baseline from the base paper and our targets — not measured MCP-Shield results. What we have measured so far, on our own test set, is below it. We will replace the target column with measured values (mean ± sd over 3 seeds) after running the held-out evaluation described in [`03`](docs/03%20-%20Fine-Tuning%20%26%20Dataset%20Strategy.md) §9.
 
 |Metric|Baseline (unprotected MCP, Maloyan & Namiot 2026)|MCP-Shield target|Status|
 |:--|:--|:--|:--|
@@ -248,9 +250,32 @@ Weights come from Hugging Face Hub's free file hosting (`DUME-Labs/mcp-shield-cl
 |**End-to-end p95 latency** (CPU-only, ≤512-token segments; standard 4-vCPU CI runner)|—|< 250 ms|Pending|
 |**Baseline comparison**: Prompt Guard 2-86M on the same held-out sets (22M for reference)|—|reported|Pending|
 
-**Measured so far — interim model only** (`mcp-shield benchmark --suite latency`, CPU fp32, one Windows dev PC, 26 Nov 2026; not the CI runner the targets are defined on): Tier 1 0.01 ms · Tier 3 p50 / p95 — short segment 17 / 18 ms, ~512 tokens 123 / 134 ms, ~3,000 words 1.5 s · engine path for a ~200-word tool result 57 / 60 ms.
+**Measured so far — prototype `mcp-shield-clf` 0.0.1**, on 905 held-out texts:
 
-Evaluation rules we hold ourselves to: benchmarks used for evaluation are never used for training or threshold selection; we report leave-one-source-out gaps (Fomin et al., 2026) and an adaptive attack set (Bhagwatkar et al., 2025), because static suites saturate. FPR is reported per document, not per chunk. The agent under attack is an open-weight local model (Qwen3, served by llama.cpp's `llama-server`) as the primary, with one budget-capped frontier-model run if funds allow — both named in the results.
+|Test|Result|
+|:--|:--|
+|Attacks blocked|154 of 168 (91.7%)|
+|— indirect injection|100 of 106 (94.3%)|
+|— command injection|31 of 35 (88.6%)|
+|— poisoned description|23 of 27 (85.2%)|
+|Safe texts wrongly blocked|5 of 737 (0.7%)|
+
+These texts come from the same synthetic collection as the training data, so expect lower accuracy on real traffic. The [model card](https://huggingface.co/DUME-Labs/mcp-shield-clf) has the full results and known weaknesses.
+
+**Latency of the same model** (`mcp-shield benchmark --suite latency --rounds 15`, CPU, one Windows PC, 21 Dec 2026; not the CI runner the targets are defined on):
+
+|Step|p50|p95|
+|:--|--:|--:|
+|Tier 1|0.04 ms|0.05 ms|
+|Tier 3, ~40 words|49 ms|55 ms|
+|Tier 3, ~200 words|152 ms|157 ms|
+|Tier 3, ~380 words|338 ms|356 ms|
+|Tier 3, ~3,000 words|3.1 s|3.2 s|
+|Whole engine path, ~200-word tool result|154 ms|167 ms|
+
+At ~380 words the classifier alone is over the 250 ms CPU target, so making the model faster is open work.
+
+Evaluation rules we hold ourselves to: benchmarks used for evaluation are never used for training or threshold selection; we will report leave-one-source-out gaps (Fomin et al., 2026) and an adaptive attack set (Bhagwatkar et al., 2025), because static suites saturate. FPR is reported per document, not per chunk. The agent under attack will be an open-weight local model (Qwen3, served by llama.cpp's `llama-server`) as the primary, with one budget-capped frontier-model run if funds allow — both named in the results.
 
 For reference only: the base paper's own defence, **ATTESTMCP** — capability attestation and message signing, architecturally different from MCP-Shield — reduced ASR from 52.8% to 12.4% (76.5% reduction) at 8.3 ms cold / 2.4 ms warm per message. That number belongs to ATTESTMCP; the paper attributes the residual 12.4% "primarily" to indirect injection through legitimately-retrieved content, which is the surface MCP-Shield targets. The two are complementary.
 
@@ -260,7 +285,7 @@ For reference only: the base paper's own defence, **ATTESTMCP** — capability a
 
 |Stage|Scope|
 |:--|:--|
-|**Stage 1 — Core (this semester, built first)**|`mcp-shield proxy` (stdio servers, non-OAuth HTTP servers, self-operated servers — front-ends + one engine per user) · Tier 1–3 (Tier 3 adversarially trained, with abstain band) · untrusted-segment extractor · pinning + description scan + first-contact quarantine · session taint with the cross-server containment check + probe detection + dashboard approve-then-retry · MRTR provenance banner · Spotlighting markers + host prompt rules · `mcp-shield doctor` / `install` / `rules` · benchmark harness with CI CPU baseline · dashboard (traffic log + flagged inspector + pin viewer) · PyPI release|
+|**Stage 1 — Core (this semester, built first)**|`mcp-shield proxy` (stdio servers, non-OAuth HTTP servers, self-operated servers — front-ends + one engine per user) · Tier 1–3 (Tier 3 with abstain band; adversarial training still to do) · untrusted-segment extractor · pinning + description scan + first-contact quarantine · session taint with the cross-server containment check + probe detection + dashboard approve-then-retry · MRTR provenance banner · Spotlighting markers + host prompt rules · `mcp-shield doctor` / `install` / `rules` · benchmark harness with CI CPU baseline · dashboard (traffic log + flagged inspector + pin viewer) · PyPI release|
 |**Stage 1E — Enterprise Basics (this semester, built last)**|JSONL audit log + OTLP export · Dockerfile / docker-compose + Kubernetes sidecar manifest · OAuth 2.1 bearer validation + basic policy map · per-client config — cut first if validation runs late|
 |**Stage 2**|`@shield` decorator + ASGI middleware · sliding-window state tracker (drift + loop breaker) · Tier 4 explainer (llama.cpp `llama-server` / opt-in cloud) · in-host approval via MRTR elicitation · full dashboard · OAuth proxy-server pattern for third-party OAuth-protected remote servers · gated + rotated weight distribution (option)|
 |**Future — Enterprise Advanced**|Envoy / service-mesh filter · eBPF interception · SIEM connectors (Splunk, Datadog, Sentinel) · IAM sync (Vault, Okta / Entra ID) · gVisor sandboxed execution · dashboard SSO · central policy server|
@@ -272,7 +297,7 @@ The step-by-step build plan for Stage 2 and the enterprise items — goals, prer
 ## ⚠️ Known Limitations
 
 - **Pinning is trust-on-first-*review*, not zero-trust.** A new server starts quarantined until you accept its manifest, with the classifier's verdicts shown alongside — but a description whose malice neither you nor the classifier recognise is still accepted. The base paper names the same underlying limit (TOFU) for ATTESTMCP.
-- **Bounded classifiers can be bypassed by adaptive attacks.** Controlled-release prompting (Fairoze et al., 2025) and distribution shift (Fomin et al., 2026) are real; our weights are open, so an attacker can optimise against them offline. We report adaptive-set ASR separately and rely on defence in depth (taint state, pinning, argument policy), not the classifier alone. Online probing is throttled — a streak of blocks escalates the session and then quarantines the source — and an abstain band raises the guard when the classifier is unsure, but offline optimisation against open weights remains possible. The classifier is adversarially trained — attacks generated against its own checkpoints are added to training for two to three rounds — which raises the cost of such an attack without removing the class.
+- **Bounded classifiers can be bypassed by adaptive attacks.** Controlled-release prompting (Fairoze et al., 2025) and distribution shift (Fomin et al., 2026) are real; our weights are open, so an attacker can optimise against them offline. We will report adaptive-set ASR separately, and we rely on defence in depth (taint state, pinning, argument policy), not the classifier alone. Online probing is throttled — a streak of blocks escalates the session and then quarantines the source — and an abstain band raises the guard when the classifier is unsure, but offline optimisation against open weights remains possible. The current prototype is not adversarially trained yet. The plan is two to three rounds in which attacks generated against its own checkpoints are added to training, which raises the cost of such an attack without removing the class.
 - **Session taint catches verbatim and near-verbatim smuggling, not fully paraphrased intent.** That is why the classifier runs *before* content reaches the host; the principled fix is host-side control-flow separation (CaMeL), which a proxy cannot impose. Shared runs shorter than 32 characters (a short password) are not guaranteed to be caught, and checking every call to another remote server costs some utility — Phase 5 reports it with that rule on and off.
 - **The host prompt rules are advice, not enforcement.** An injection is designed to override instructions; Spotlighting markers can be forged inside data (they mark *untrust* only, so a forged one confers nothing). That is why the rules rank below the proxy's own controls.
 - **MCP-Shield is not hidden, and does not rely on being hidden.** The code is public, so assume an attacker knows it is there; a compromised host sees the markers by design. What the design guarantees instead is that a block is not an oracle: no message to the server, an opaque reference to the host, the reason only in the dashboard, and repeated blocks escalate (probe detection).
@@ -319,7 +344,7 @@ _Department of Computer Science & Engineering (AI & ML), Keshav Memorial Institu
 |:--|:--|:--|
 | Rishikesh Varma | [@rishikeshvarma](https://github.com/rishikeshvarma) | Stage 1 core, training pipeline, dataset (`rishikesh-001`) |
 | DUM-E (agent, supervised by Rishikesh) | [@DUME-AI](https://github.com/DUME-AI) | Dataset checker field-path warning (#1, #3), generated `rishikesh-001` |
-| Vineel Yerubandi | [@Vineel12](https://github.com/Vineel12) | Dataset (`vineel-001`, `vineel-002`: hard negatives, Telugu / Hindi, command injection), interim-classifier error analysis, docs |
+| Vineel Yerubandi | [@Vineel12](https://github.com/Vineel12) | Dataset (`vineel-001` to `vineel-008`: hard negatives, long documents, Telugu / Hindi, command injection), interim-classifier error analysis, docs |
 | Shivatarak Reddy | | |
 | ES Heron |[@solomonheron](https://github.com/solomonheron) | |
 
