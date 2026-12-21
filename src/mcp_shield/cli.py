@@ -335,6 +335,12 @@ def cmd_action(args: argparse.Namespace, config: SecurityConfig) -> int:
     return 0
 
 
+def cmd_demo(args: argparse.Namespace, config: SecurityConfig) -> int:
+    from . import demo
+
+    return demo.run()
+
+
 def cmd_benchmark(args: argparse.Namespace, config: SecurityConfig) -> int:
     from . import benchmark
 
@@ -453,6 +459,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument("--cap", type=int)
 
+    sub.add_parser("demo", help="run sample safe and unsafe messages through the installed proxy")
+
     s = sub.add_parser("benchmark", help="run an evaluation suite")
     s.add_argument("--suite", default="latency", choices=["latency", "replay", "agentdojo", "mcpsecbench"])
     s.add_argument("--data")
@@ -473,6 +481,7 @@ HANDLERS = {
     "pin": cmd_pin,
     "events": cmd_events,
     "action": cmd_action,
+    "demo": cmd_demo,
     "benchmark": cmd_benchmark,
     "explainer": cmd_explainer,
 }

@@ -97,29 +97,27 @@ Full tier definitions, error types, and the canonical latency table live in [`02
 
 ## 💻 Quickstart
 
-> **Current status (Dec 2026):** the Stage 1 core is built and tested in CI on Windows, macOS and Linux. The first PyPI release and our own fine-tuned classifier (`mcp-shield-clf`) are not out yet; until they are, install from source and use the **interim classifier** (step 2). Progress is tracked in [CHECKLIST.md](CHECKLIST.md).
+> **Current status (Dec 2026):** version 0.1.0 is the first release, for testing. The Stage 1 core is built and tested in CI on Windows, macOS and Linux. The classifier is a first prototype trained on about 9,000 synthetic examples. Progress is tracked in [CHECKLIST.md](CHECKLIST.md).
 
 ### 1. Install
 
 ```bash
-pip install mcp-shield-llm          # after the first release (CHECKLIST A6)
-
-# until then, from source:
-pip install git+https://github.com/DUME-Labs/MCP-Shield.git
+pip install mcp-shield-llm
 ```
 
 ### 2. Download the classifier
 
 ```bash
-mcp-shield pull-model --interim
+mcp-shield pull-model
 ```
 
-Until `mcp-shield-clf` is trained and published, this installs a stand-in: [`protectai/deberta-v3-base-prompt-injection-v2`](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (Apache-2.0) at a pinned revision with pinned SHA-256s, fp32, about 750 MB, self-checked after install. `doctor` and the dashboard label it *interim*. It is English-only and not tuned on MCP traffic: on our own data it blocks text that merely quotes injection phrases or contains credential-looking config, and misses command injection inside tool results. Fine-tuning on our hard negatives is meant to fix that.
+This downloads our own classifier, `mcp-shield-clf` 0.0.1 (about 575 MB), and checks every file against the SHA-256 values in the package. It is a prototype: see "Classifier weights" in [OVERVIEW.md](OVERVIEW.md) for what it was trained on and how it did.
 
 ### 3. Check your machine
 
 ```bash
 mcp-shield doctor
+mcp-shield demo      # sample safe and unsafe messages through the real proxy
 ```
 
 Prints the OS, event loop, ONNX Runtime execution provider (CPU / CUDA / DirectML / CoreML), cache and data directories, whether the engine is running, what was downloaded, a 5-segment self-test with p50/p95 latency for *this* machine, and any servers in your host config that are not routed through the proxy (including OAuth-protected remote entries it cannot front yet).
