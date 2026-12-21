@@ -260,7 +260,7 @@ jobs:
           path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "MCP-Shield $GITHUB_REF_NAME" --generate-notes --prerelease
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "MCP-Shield $GITHUB_REF_NAME" --generate-notes
 """
 
 DATASET_CI = """name: check-contributions
