@@ -1,7 +1,7 @@
 """Classifier weights: where they live, how they are fetched and verified (07 §1, §6).
 
-Weights are attached to a GitHub release (or hosted on the Hugging Face Hub) and downloaded
-once into the ``platformdirs`` cache. Every file is checked against a SHA-256 shipped **in this package** (a checksum
+Weights are hosted on the Hugging Face Hub and downloaded once into the ``platformdirs``
+cache. Every file is checked against a SHA-256 shipped **in this package** (a checksum
 fetched from the same place as the weights would prove nothing). Until a release is
 pinned here, only a locally built model can be installed (``pull-model --from DIR``) or
 an unpinned download explicitly allowed for development (``--allow-unpinned``).
@@ -25,17 +25,17 @@ INSTALLED_FILE = "installed.json"
 MODEL_FILES = ("model.onnx", "model.fp16.onnx", "tokenizer.json", META_FILE)
 REQUIRED_FILES = ("model.onnx", "tokenizer.json", META_FILE)
 
-# Pinned releases. ``url`` is a GitHub release download folder; without it the files come from
-# the Hub repository ``repo``. A ``revision`` of ``None`` means "not published yet".
+# Pinned releases. ``url`` is the download folder of one exact commit; without it the files come
+# from the Hub repository ``repo``. A ``revision`` of ``None`` means "not published yet".
 REGISTRY: dict[str, dict[str, Any]] = {
     "mcp-shield-clf": {
-        "repo": "rishikesh/mcp-shield-clf",
-        "revision": "model-v0.0.1",
-        "url": "https://github.com/DUME-Labs/MCP-Shield/releases/download/model-v0.0.1",
+        "repo": "DUME-Labs/mcp-shield-clf",
+        "revision": "v0.0.1",
+        "url": "https://huggingface.co/DUME-Labs/mcp-shield-clf/resolve/8e6a5ace89dd294a2953bc746fd61ee56818b8e8",
         "sha256": {
-            "model.onnx": "@@MODEL@@",
-            "tokenizer.json": "@@TOK@@",
-            "mcp_shield_clf.json": "@@META@@",
+            "model.onnx": "d8b16e8d7334427c142d7bad8fa76510804cfef8b1e362b5c9acad3baf0b2f02",
+            "tokenizer.json": "89ee6ed21d345eba7ad360473bde026240d8cf42fc67723b61162d9605784efa",
+            "mcp_shield_clf.json": "32e135cfd4e9668e0e1f4e14cb35a2b0a505a96cb265325c9fc38cf044ee5194",
         },
     },
 }
