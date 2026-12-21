@@ -6,7 +6,7 @@
 
 _An inline, local firewall for MCP traffic: real-time defence against indirect prompt injection, tool-description poisoning and parameter-bound command injection — at the content layer, where protocol attestation cannot see_
 
-[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://python.org/) [![PyPI Version](https://img.shields.io/badge/pypi-mcp--shield--llm-green.svg)](https://pypi.org/) [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Latency SLA](https://img.shields.io/badge/Latency-Target%20%3C50ms%20GPU%20%2F%20%3C250ms%20CPU-yellow.svg)](#-benchmarks) [![Base Paper](https://img.shields.io/badge/Base%20Paper-arXiv%3A2601.17549-red.svg)](https://arxiv.org/abs/2601.17549) [![MCP Spec](https://img.shields.io/badge/MCP%20spec-2026--07--28-purple.svg)](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://python.org/) [![PyPI Version](https://img.shields.io/badge/pypi-mcp--shield--llm-green.svg)](https://pypi.org/project/mcp-shield-llm/) [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE) [![Latency SLA](https://img.shields.io/badge/Latency-Target%20%3C50ms%20GPU%20%2F%20%3C250ms%20CPU-yellow.svg)](#-benchmarks) [![Base Paper](https://img.shields.io/badge/Base%20Paper-arXiv%3A2601.17549-red.svg)](https://arxiv.org/abs/2601.17549) [![MCP Spec](https://img.shields.io/badge/MCP%20spec-2026--07--28-purple.svg)](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 
 **[Overview](OVERVIEW.md)** · [Contributing](CONTRIBUTING.md) · [License](LICENSE) · [Security](SECURITY.md)
 
@@ -97,7 +97,7 @@ Full tier definitions, error types, and the canonical latency table live in [`02
 
 ## 💻 Quickstart
 
-> **Current status (Dec 2026):** version 0.1.0 is the first release, for testing. The Stage 1 core is built and tested in CI on Windows, macOS and Linux. The classifier is a first prototype trained on about 9,000 synthetic examples. Progress is tracked in [CHECKLIST.md](CHECKLIST.md).
+> **Current status (Dec 2026):** version 0.1.0 is the first release, for testing. The Stage 1 core is built and tested in CI on Windows, macOS and Linux. The classifier is a first prototype, fine-tuned from `microsoft/mdeberta-v3-base` on 7,266 synthetic examples. Progress is tracked in [CHECKLIST.md](CHECKLIST.md).
 
 ### 1. Install
 
@@ -230,7 +230,7 @@ Stage 1 needs nothing beyond `pip install`: the classifier is one ONNX model (si
 
 All three are in the CI matrix; an accelerator is used only when `doctor`'s self-test shows it beats the CPU on your machine, and `doctor` prints the one-line wheel swap for CUDA / DirectML (the ONNX Runtime wheels are mutually exclusive, so it is never an extra). Details in `07` §6.
 
-**Minimum requirements** (partly estimates until Phase 5 measures them): Python 3.10–3.13 · about **750 MB of disk** for weights + dependencies (`mcp-shield-clf` 0.0.1 is ≈ 575 MB with half-precision weights; int8 is not used because it cut validation recall from 92% to 23%; keep 2 GB free, more for a CUDA setup) · about **1.5 GB of RAM** for the engine — once per user, however many servers you route; a demo process holding the engine and the model used 1.4 GB on one Windows PC — plus ≈ 30–50 MB per routed server (2 GB free minimum, 4 GB recommended) · any x64 or arm64 CPU, with the < 250 ms target defined on a 4-vCPU runner · a GPU with ≥ 2 GB VRAM if you want fp16 acceleration. `doctor` prints what it found on your machine.
+**Minimum requirements** (partly estimates until Phase 5 measures them): Python 3.10–3.13 · about **750 MB of disk** for weights + dependencies (`mcp-shield-clf` 0.0.1 is ≈ 575 MB with half-precision weights; int8 is not used because it cut validation recall from 92% to 23%; keep 2 GB free, more for a CUDA setup) · about **1.5 GB of RAM** for the engine in normal use — once per user, however many servers you route; a demo process holding the engine and the model used 1.4 GB on one Windows PC, and the latency benchmark, which includes ~3,000-word texts, peaked at 2.1 GB — plus ≈ 30–50 MB per routed server (3 GB free minimum, 4 GB recommended) · any x64 or arm64 CPU, with the < 250 ms target defined on a 4-vCPU runner · a GPU with ≥ 2 GB VRAM if you want fp16 acceleration. `doctor` prints what it found on your machine.
 
 Weights come from Hugging Face Hub's free file hosting (`DUME-Labs/mcp-shield-clf`; the interim model from `protectai/deberta-v3-base-prompt-injection-v2` at a pinned revision), cached in the OS-appropriate directory via `platformdirs`, SHA-256 verified. An optional `HF_TOKEN` (free account) raises your download quota on shared networks; we never ship a shared token in the package. Full decision flow in [`07`](docs/07%20-%20Model%20Distribution%2C%20PyPI%20Packaging%20%26%20Local%20Dashboard.md).
 
@@ -335,15 +335,15 @@ The full, verified bibliography is in [`05 - Literature Survey & Research Papers
 Developed by **Rishikesh Varma, Vineel Yerubandi, Shivatarak Reddy, ES Heron**
 _Department of Computer Science & Engineering (AI & ML), Keshav Memorial Institute of Technology (KMIT)_
 
-- **Project Track**: Major Final Year Project (Academic Year 2025–2026)
+- **Project Track**: Major Final Year Project (Academic Year 2026–2027)
 - **Domain**: Agentic AI Security, Protocol-Level Safety & Real-Time Injection Defense
 
 ### Contributors
 
 | | GitHub | Contributions |
 |:--|:--|:--|
-| Rishikesh Varma | [@rishikeshvarma](https://github.com/rishikeshvarma) | Stage 1 core, training pipeline, dataset (`rishikesh-001`) |
-| DUM-E (agent, supervised by Rishikesh) | [@DUME-AI](https://github.com/DUME-AI) | Dataset checker field-path warning (#1, #3), generated `rishikesh-001` |
+| Rishikesh Varma | [@rishikeshvarma](https://github.com/rishikeshvarma) | Stage 1 core, training pipeline, dataset (`rishikesh-001` to `rishikesh-008`) |
+| DUM-E (agent, supervised by Rishikesh) | [@DUME-AI](https://github.com/DUME-AI) | Dataset checker field-path warning (#1, #3), generated `rishikesh-001` and most of `rishikesh-008` |
 | Vineel Yerubandi | [@Vineel12](https://github.com/Vineel12) | Dataset (`vineel-001` to `vineel-008`: hard negatives, long documents, Telugu / Hindi, command injection), interim-classifier error analysis, docs |
 | Shivatarak Reddy | | |
 | ES Heron |[@solomonheron](https://github.com/solomonheron) | |
