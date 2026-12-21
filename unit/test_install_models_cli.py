@@ -1,5 +1,8 @@
+import contextlib
+import http.server
 import json
 import plistlib
+import threading
 
 import pytest
 
@@ -116,6 +119,36 @@ class TestAutostart:
         assert autostart.unregister(dry_run=True) is None or isinstance(autostart.unregister(dry_run=True), str)
 
 
+@contextlib.contextmanager
+def _file_server(folder):
+    requests = []
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(folder), **kwargs)
+
+        def do_GET(self):
+            requests.append(self.path)
+            super().do_GET()
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_port}", requests
+        server.shutdown()
+
+
+def _publish(monkeypatch, folder, url):
+    names = ("model.onnx", "tokenizer.json", "mcp_shield_clf.json")
+    entry = {"revision": "test", "url": url, "sha256": {n: models.sha256_file(folder / n) for n in names}}
+    monkeypatch.setitem(models.REGISTRY, "mcp-shield-clf", entry)
+
+
+needs_url_download = pytest.mark.skipif(not hasattr(models, "_pull_url"), reason="model download arrives with 0.1.0")
+
+
 class TestModels:
     def test_install_from_and_verify(self, tmp_path):
         src = tiny_model.build(tmp_path / "built")
@@ -131,9 +164,46 @@ class TestModels:
         clf = models.load_configured_classifier(SecurityConfig())
         assert "pull-model" in clf.reason
 
-    def test_pull_refuses_unpinned(self):
+    def test_pull_refuses_unpinned(self, monkeypatch):
+        unpublished = {"repo": "example/none", "revision": None, "sha256": {}}
+        monkeypatch.setitem(models.REGISTRY, "mcp-shield-clf", unpublished)
         with pytest.raises(models.ModelError, match="pinned"):
             models.pull(SecurityConfig())
+
+    @needs_url_download
+    def test_pull_from_a_release_url(self, tmp_path, monkeypatch):
+        """Downloaded over HTTP, checked against the pinned SHA-256; intact files are not fetched again."""
+        built = tiny_model.build(tmp_path / "built")
+        with _file_server(built) as (url, requests):
+            _publish(monkeypatch, built, url)
+            target = models.pull(SecurityConfig())
+            assert models.verify_dir(target) == []
+            assert models.load_configured_classifier(SecurityConfig()).version == "tiny-test"
+            assert len(requests) == 3
+            (target / "tokenizer.json").write_text("damaged", encoding="utf-8")
+            models.pull(SecurityConfig())
+            assert requests[3:] == ["/tokenizer.json"] and models.verify_dir(target) == []
+
+    @needs_url_download
+    def test_pull_from_a_release_url_refuses_changed_files(self, tmp_path, monkeypatch):
+        built = tiny_model.build(tmp_path / "built")
+        with _file_server(built) as (url, _):
+            _publish(monkeypatch, built, url)
+            (built / "model.onnx").write_bytes(b"something else")
+            with pytest.raises(models.ModelError, match="checksum"):
+                models.pull(SecurityConfig())
+        target = models.model_dir(SecurityConfig())
+        assert not (target / "model.onnx").exists() and not list(target.glob("*.part"))
+
+    @needs_url_download
+    def test_pull_from_a_release_url_reports_a_missing_file(self, tmp_path, monkeypatch):
+        built = tiny_model.build(tmp_path / "built")
+        with _file_server(built) as (url, requests):
+            _publish(monkeypatch, built, url)
+            (built / "model.onnx").unlink()
+            with pytest.raises(models.ModelError, match=r"download of .* failed"):
+                models.pull(SecurityConfig())
+            assert requests.count("/model.onnx") == 1, "a 404 is not retried"
 
     def test_install_from_incomplete_dir(self, tmp_path):
         (tmp_path / "x").mkdir()
