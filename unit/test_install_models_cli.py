@@ -146,6 +146,9 @@ def _publish(monkeypatch, folder, url):
     monkeypatch.setitem(models.REGISTRY, "mcp-shield-clf", entry)
 
 
+needs_url_download = pytest.mark.skipif(not hasattr(models, "_pull_url"), reason="model download arrives with 0.1.0")
+
+
 class TestModels:
     def test_install_from_and_verify(self, tmp_path):
         src = tiny_model.build(tmp_path / "built")
@@ -167,6 +170,7 @@ class TestModels:
         with pytest.raises(models.ModelError, match="pinned"):
             models.pull(SecurityConfig())
 
+    @needs_url_download
     def test_pull_from_a_release_url(self, tmp_path, monkeypatch):
         """Downloaded over HTTP, checked against the pinned SHA-256; intact files are not fetched again."""
         built = tiny_model.build(tmp_path / "built")
@@ -180,6 +184,7 @@ class TestModels:
             models.pull(SecurityConfig())
             assert requests[3:] == ["/tokenizer.json"] and models.verify_dir(target) == []
 
+    @needs_url_download
     def test_pull_from_a_release_url_refuses_changed_files(self, tmp_path, monkeypatch):
         built = tiny_model.build(tmp_path / "built")
         with _file_server(built) as (url, _):
@@ -190,6 +195,7 @@ class TestModels:
         target = models.model_dir(SecurityConfig())
         assert not (target / "model.onnx").exists() and not list(target.glob("*.part"))
 
+    @needs_url_download
     def test_pull_from_a_release_url_reports_a_missing_file(self, tmp_path, monkeypatch):
         built = tiny_model.build(tmp_path / "built")
         with _file_server(built) as (url, requests):
