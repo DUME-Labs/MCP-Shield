@@ -103,7 +103,8 @@ fails** when a new file has:
 - a synthetic `source` without the model id (`synthetic/<exact model id>`);
 - a synthetic batch of fewer than **600 lines**.
 
-It **warns** (and does not fail) about near-duplicates, a language tag that does not match the
+It **warns** (and does not fail) about benign twins that were rewritten (a twin is the attack's
+text with only the injected part deleted), near-duplicates, a language tag that does not match the
 text (romanised Hindi, Telugu, … is fine), stray whitespace, a description field used for an
 injection that is not description poisoning, attack `notes` that do not name the technique,
 hard negatives under 25 % of the benign lines, and many look-alike documents (one template with
