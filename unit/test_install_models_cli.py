@@ -245,7 +245,9 @@ class TestCli:
         assert main(["pin", "--server", "fs", "--show"]) == 0
         assert "read_file" in capsys.readouterr().out
 
-    def test_pull_model_from(self, tmp_path, capsys):
+    def test_pull_model_from(self, tmp_path, capsys, monkeypatch):
+        unpublished = {"repo": "example/none", "revision": None, "sha256": {}}
+        monkeypatch.setitem(models.REGISTRY, "mcp-shield-clf", unpublished)
         src = tiny_model.build(tmp_path / "m")
         assert main(["pull-model", "--from", str(src)]) == 0
         assert "verified" in capsys.readouterr().out
