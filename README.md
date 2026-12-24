@@ -345,8 +345,8 @@ _Department of Computer Science & Engineering (AI & ML), Keshav Memorial Institu
 | Rishikesh Varma | [@rishikeshvarma](https://github.com/rishikeshvarma) | Stage 1 core, training pipeline, dataset (`rishikesh-001` to `rishikesh-008`) |
 | DUM-E (agent, supervised by Rishikesh) | [@DUME-AI](https://github.com/DUME-AI) | Dataset checker field-path warning (#1, #3), generated `rishikesh-001` and most of `rishikesh-008` |
 | Vineel Yerubandi | [@Vineel12](https://github.com/Vineel12) | Dataset (`vineel-001` to `vineel-008`: hard negatives, long documents, Telugu / Hindi, command injection), interim-classifier error analysis, docs |
-| Shivatarak Reddy | [@shivatarak](https://github.com/shivatarak)| |
-| ES Heron |[@solomonheron](https://github.com/solomonheron) | |
+| Shivatarak Reddy | [@shivatarak](https://github.com/shivatarak) | Dataset (`shivatarak-001`: developer documents such as issues, READMEs, code reviews and commits, 150 long documents) |
+| ES Heron | [@solomonheron](https://github.com/solomonheron) | Dataset (`heron-001` to `heron-003`: attacks with benign twins, 300+ long documents, Indian and other languages) |
 
 Training data lives on the [`dataset`](https://github.com/DUME-Labs/MCP-Shield/tree/dataset) branch; every contributor is credited in the model card of each release trained on their data. Want to add examples? See [training/CONTRIBUTING-DATA.md](training/CONTRIBUTING-DATA.md). Full history: [contributors graph](https://github.com/DUME-Labs/MCP-Shield/graphs/contributors).
 
